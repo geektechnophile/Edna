@@ -89,6 +89,48 @@ supabase start           # Studio is back at 127.0.0.1:54323
 supabase db reset        # wipes local data (re-apply schema.sql + mirror)
 ```
 
+### WSL2 fix: `supabase start` fails with a port error
+
+Seen on Windows + WSL2 + Docker Desktop:
+
+```
+failed to start docker container "supabase_analytics_…": ports are not available:
+exposing port TCP 0.0.0.0:54327 -> 127.0.0.1:0: /forwards/expose returned unexpected status: 500
+```
+
+This is Docker Desktop's Windows-side port forwarder failing to bind the
+analytics (Logflare) port 54327 — a Windows host issue, not a Supabase bug.
+Fix in this order (step 2 solves most cases):
+
+1. **Clean leftovers**, then retry once:
+   ```bash
+   cd ~/supabase-garment
+   supabase stop
+   docker ps -a --filter name=supabase --format "{{.Names}}  {{.Status}}"
+   supabase start
+   ```
+2. **Reset the Windows NAT forwarder** — PowerShell **as Administrator** on
+   Windows (this exact `/forwards/expose 500` is the classic stale-winnat
+   symptom), or simply restart Docker Desktop:
+   ```powershell
+   net stop winnat
+   net start winnat
+   ```
+   then `supabase start` again in Ubuntu.
+3. **If 54327 is reserved on Windows, move it** — check reserved ranges:
+   ```powershell
+   netsh interface ipv4 show excludedportrange protocol=tcp
+   ```
+   If 54327 falls inside a listed range, edit
+   `~/supabase-garment/supabase/config.jsonc`, and in the `"analytics"` block
+   change `"api_port": 54327` to e.g. `55327` (older CLI versions: the same
+   key under `[analytics]` in `supabase/config.toml`), then `supabase start`.
+   Studio (54323), API (54321) and Postgres (54322) are unaffected.
+
+Verify with `supabase status` — Studio must answer at
+`http://127.0.0.1:54323` (open it in the Windows browser; WSL2 forwards
+localhost by default).
+
 ## Step 1 — one-time database setup
 
 Run `rag/schema.sql` in the **Supabase SQL Editor** (paste → Run) — cloud:
