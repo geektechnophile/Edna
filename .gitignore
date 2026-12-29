@@ -1,0 +1,8 @@
+# generated RAG artifacts — do not commit
+rag/chunks.jsonl
+rag/embeddings.jsonl
+rag/output/
+
+__pycache__/
+*.pyc
+.venv/

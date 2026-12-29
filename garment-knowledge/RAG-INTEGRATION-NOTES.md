@@ -29,6 +29,7 @@ stage-specific retrieval.
 | Artifact | Location |
 |---|---|
 | Corpus source files (EN + TE, 20 docs incl. persona playbook + index) | `garment-knowledge/` in this repo |
+| Runtime scripts (chunker → embedder → pgvector loader → agent) | `rag/` in this repo — see `rag/README.md` |
 | Google Drive folder "Garment Knowledge Corpus" | https://drive.google.com/drive/folders/1hRIZq5UQo4OnT84WlQ5bwbqrznvvhgTG |
 | Supabase table | `garment_knowledge_documents` in project `ypasdfsdwztlyymlpypt` (`meridian-poc`, ap-south-1) |
 
@@ -133,7 +134,8 @@ Flow for every answer:
 
 1. ~~Finish Drive uploads~~ Done — all 20 corpus files are on Drive and every
    `garment_knowledge_documents` row has its `drive_file_id`.
-2. Telugu language is inferred from locale (Tirupati, AP) — confirm with the
-   user before relying on TE docs.
-3. Optional hardening: add a `pg_trgm` index for keyword fallback search, and
-   a check constraint `language IN ('en','te')`.
+2. ~~Confirm Telugu~~ Confirmed — the user accepted EN + TE delivery.
+3. ~~Optional hardening~~ Done — `pg_trgm` GIN index on `content`
+   (`idx_gkd_content_trgm`) and `CHECK (language IN ('en','te'))` are live.
+4. ~~Build the runtime~~ Done — runnable stack in `rag/` (chunker, embedder,
+   loader, Ollama agent); deployment steps in `rag/README.md`.
