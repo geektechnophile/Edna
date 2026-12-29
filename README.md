@@ -25,6 +25,8 @@ doc-09 persona prompt → local Ollama LLM → cited answer in EN or TE
 | `garment-knowledge/RAG-INTEGRATION-NOTES.md` | Persona operating playbook, Supabase schema, chunking/query patterns, sync protocol |
 | `rag/` | Runnable local RAG stack: schema, chunker, embedder, loaders, agent |
 | [rag/README.md](rag/README.md) | Full deployment guide (cloud or local Supabase, WSL2 fixes, troubleshooting) |
+| `ingestion/` | Incremental Drive→corpus ingestion pipeline: watches `/PENDING FILES FOR CORPUS`, SHA-256 registry, structured garment extraction, chunk/embed/index, atomic move to COMPLETED / FAILED with error logs |
+| [ingestion/README.md](ingestion/README.md) | Pipeline usage, state machine, resume/retry semantics |
 
 ## Knowledge corpus
 

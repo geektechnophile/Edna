@@ -6,3 +6,8 @@ rag/output/
 __pycache__/
 *.pyc
 .venv/
+
+# ingestion pipeline runtime state/output (regenerated per run)
+ingestion/registry.sqlite3
+ingestion/out/
+ingestion/logs/
