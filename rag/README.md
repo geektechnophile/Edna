@@ -19,13 +19,85 @@ question → BGE-M3 embed → pgvector search (language-filtered, Supabase)
 | Supabase project | existing `meridian-poc` project works | hosts pgvector |
 | ~2 GB disk + ~8 GB RAM | — | embedding model + LLM |
 
+## Where should the database live? (cloud vs local Ubuntu)
+
+**Option A — the existing cloud project (fastest, nothing to install on Ubuntu).**
+The corpus is already in Supabase project `meridian-poc`. Just open the SQL
+Editor in your browser:
+
+```
+https://supabase.com/dashboard/project/ypasdfsdwztlyymlpypt/sql
+```
+
+paste `rag/schema.sql`, Run. Or do it from the Ubuntu terminal:
+
+```bash
+sudo apt install -y postgresql-client
+export CLOUD_DB="postgresql://postgres.ypasdfsdwztlyymlpypt:<PASSWORD>@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+psql "$CLOUD_DB" -f rag/schema.sql          # session-pooler URI: Supabase → Settings → Database
+```
+
+Then `SUPABASE_DB_URL="$CLOUD_DB"` everywhere below. The documents table is
+already populated in the cloud — skip the mirroring step.
+
+**Option B — a fully local Supabase on Ubuntu (everything offline).**
+Docker + Supabase CLI; its Studio includes the SQL Editor at
+`http://127.0.0.1:54323`:
+
+```bash
+# 1. Docker Engine (official convenience script)
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER            # then log out & back in
+
+# 2. Supabase CLI (Linux binary from GitHub releases)
+wget https://github.com/supabase/cli/releases/latest/download/supabase_linux_amd64.tar.gz
+tar -xzf supabase_linux_amd64.tar.gz
+sudo install supabase /usr/local/bin/supabase
+supabase --version
+
+# 3. create and start the local stack (~10 containers on first run)
+mkdir ~/supabase-garment && cd ~/supabase-garment
+supabase init
+supabase start
+```
+
+`supabase start` prints the three URLs you need:
+
+| Service | Local URL |
+|---|---|
+| **Studio (SQL Editor lives here)** | `http://127.0.0.1:54323` |
+| API | `http://127.0.0.1:54321` |
+| Postgres | `postgresql://postgres:postgres@127.0.0.1:54322/postgres` |
+
+```bash
+# 4. open the editor
+xdg-open http://127.0.0.1:54323          # left sidebar → SQL Editor
+#    …then paste rag/schema.sql and Run (or apply it from the terminal):
+psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -f rag/schema.sql
+
+# 5. mirror the corpus from the cloud project (20 rows, one-time)
+psql "$CLOUD_DB" -c "\copy (SELECT slug,title,category,language,content,source_urls,drive_file_id FROM garment_knowledge_documents) TO 'documents.csv' CSV HEADER"
+psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+     -c "\copy garment_knowledge_documents(slug,title,category,language,content,source_urls,drive_file_id) FROM 'documents.csv' CSV HEADER"
+
+# 6. point the RAG stack at the local DB
+export SUPABASE_DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+
+# later: stop / restart / reset
+supabase stop            # frees Docker resources
+supabase start           # Studio is back at 127.0.0.1:54323
+supabase db reset        # wipes local data (re-apply schema.sql + mirror)
+```
+
 ## Step 1 — one-time database setup
 
-Run `rag/schema.sql` in the **Supabase SQL Editor** (Database → SQL Editor →
-paste → Run). It creates the `garment_knowledge_chunks` table (1024-dim
-pgvector), language/document indexes, and a trigram index for keyword fallback.
-
-> Idempotent — safe to re-run.
+Run `rag/schema.sql` in the **Supabase SQL Editor** (paste → Run) — cloud:
+`https://supabase.com/dashboard/project/ypasdfsdwztlyymlpypt/sql`, local:
+`http://127.0.0.1:54323` — or from a terminal: `psql "$SUPABASE_DB_URL" -f rag/schema.sql`.
+It creates the `garment_knowledge_documents` table (if missing — a fresh local
+install needs it) and the `garment_knowledge_chunks` table (1024-dim pgvector),
+language/document indexes, and trigram indexes for keyword fallback. It is
+idempotent — safe to re-run on either install.
 
 ## Step 2 — install Python dependencies
 
