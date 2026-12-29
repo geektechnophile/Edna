@@ -75,13 +75,15 @@ xdg-open http://127.0.0.1:54323          # left sidebar → SQL Editor
 #    …then paste rag/schema.sql and Run (or apply it from the terminal):
 psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -f rag/schema.sql
 
-# 5. mirror the corpus from the cloud project (20 rows, one-time)
-psql "$CLOUD_DB" -c "\copy (SELECT slug,title,category,language,content,source_urls,drive_file_id FROM garment_knowledge_documents) TO 'documents.csv' CSV HEADER"
-psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
-     -c "\copy garment_knowledge_documents(slug,title,category,language,content,source_urls,drive_file_id) FROM 'documents.csv' CSV HEADER"
-
-# 6. point the RAG stack at the local DB
+# 5. populate the documents table locally (offline — no cloud password needed)
 export SUPABASE_DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+python load_documents.py          # → expect: en=10, te=10
+
+#    (alternative: copy exactly from the cloud project, incl. drive_file_id:
+#     psql "$CLOUD_DB" -c "\copy (SELECT slug,title,category,language,content,source_urls,drive_file_id FROM garment_knowledge_documents) TO 'documents.csv' CSV HEADER"
+#     psql "$SUPABASE_DB_URL" -c "\copy garment_knowledge_documents(slug,title,category,language,content,source_urls,drive_file_id) FROM 'documents.csv' CSV HEADER")
+
+# 6. point the RAG stack at the local DB (already exported above)
 
 # later: stop / restart / reset
 supabase stop            # frees Docker resources
@@ -210,7 +212,7 @@ Optional env vars: `OLLAMA_MODEL` (default `qwen2.5:7b-instruct`),
 
 1. Edit the markdown in `garment-knowledge/`
 2. `python chunker.py` → `python embedder.py`
-3. `python load_chunks.py --slug <changed-slug>` (or no flag for a full reload)
+3. `python load_documents.py` (refresh document rows) → `python load_chunks.py --slug <changed-slug>` (or no flag for a full reload)
 4. Commit + push the repo, then mirror the change to Drive + Supabase
    (`garment_knowledge_documents`) per `garment-knowledge/RAG-INTEGRATION-NOTES.md` §6
 
@@ -231,5 +233,6 @@ Optional env vars: `OLLAMA_MODEL` (default `qwen2.5:7b-instruct`),
 | `schema.sql` | pgvector target table + indexes (run once) |
 | `chunker.py` | corpus → `chunks.jsonl` (no dependencies) |
 | `embedder.py` | `chunks.jsonl` → `embeddings.jsonl` (BGE-M3) |
+| `load_documents.py` | corpus → `garment_knowledge_documents` rows (offline local setup) |
 | `load_chunks.py` | load + upsert into Supabase pgvector |
 | `agent.py` | retrieve → doc-09 persona → Ollama answer |
