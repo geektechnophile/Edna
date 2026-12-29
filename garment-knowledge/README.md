@@ -16,7 +16,8 @@ about how a garment goes from a design idea to a finished, shipped product.
 | 06 | Production | Cutting, sewing, finishing, line organisation |
 | 07 | Quality Control & Testing | AQL, inspection stages, defect classes, tolerances |
 | 08 | Costing & Pricing | Fabric/CMT/FOB, SMV, consumption, margins |
-| 09 | Enterprise Solution Architect | Persona & operating playbook: systems (PLM/3D/ERP), KPIs, decision frameworks, governance, risk |
+| 09 | Enterprise Solution Architect | Persona & operating playbook: every fashion role, systems (PLM/3D/ERP), KPIs, decision frameworks, governance, risk |
+| 10 | Fashion Design Process & Research | Trend research & forecasting, moodboards, croquis & technical flats, draping vs flat pattern, colour theory & Pantone |
 
 Each topic is available in **English** (`en/`) and **Telugu** (`te/`).
 
@@ -65,6 +66,6 @@ These files are the source of truth. They are also published to:
 
 ## Scope note
 
-This is a **starter** corpus (9 core documents). It intentionally omits deeper
+This is a **starter** corpus (10 core documents). It intentionally omits deeper
 specialist topics — sustainability standards, sizing systems, printing &
 embroidery, and compliance/labelling law — which can be added as a second tier.

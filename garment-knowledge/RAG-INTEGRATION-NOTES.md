@@ -28,7 +28,7 @@ stage-specific retrieval.
 
 | Artifact | Location |
 |---|---|
-| Corpus source files (EN + TE, 18 docs incl. persona playbook + index) | `garment-knowledge/` in this repo |
+| Corpus source files (EN + TE, 20 docs incl. persona playbook + index) | `garment-knowledge/` in this repo |
 | Google Drive folder "Garment Knowledge Corpus" | https://drive.google.com/drive/folders/1hRIZq5UQo4OnT84WlQ5bwbqrznvvhgTG |
 | Supabase table | `garment_knowledge_documents` in project `ypasdfsdwztlyymlpypt` (`meridian-poc`, ap-south-1) |
 
@@ -53,7 +53,7 @@ CREATE TABLE garment_knowledge_documents (
 -- access is service-role / owner-only by default)
 ```
 
-Row count: **8 English + 8 Telugu = 16 rows.**
+Row count: **10 English + 10 Telugu = 20 rows.**
 
 ## 3. Chunking strategy (for pgvector or any local vector store)
 
@@ -122,9 +122,8 @@ Flow for every answer:
 
 ## 6. Keeping the two stores in sync
 
-- Supabase `drive_file_id` maps each EN row to its Drive file. Telugu rows
-  currently have `NULL` there (their Drive counterparts were queued when an
-  upload rate-limit hit; finish uploading `te/01`–`te/08` and backfill the ids).
+- Supabase `drive_file_id` maps every row to its Drive file — all EN + TE rows
+  are populated.
 - Update protocol: edit in `garment-knowledge/` → re-upload to Drive → re-run
   the same INSERT/UPDATE into Supabase → re-embed changed chunks only
   (match on `slug` + `language`).
@@ -132,8 +131,8 @@ Flow for every answer:
 
 ## 7. Known follow-ups
 
-1. Finish Drive upload of the 3 remaining EN files (`04`, `07`, `08`) and all
-   8 TE files that hit the rate limit; backfill `drive_file_id` for TE rows.
+1. ~~Finish Drive uploads~~ Done — all 20 corpus files are on Drive and every
+   `garment_knowledge_documents` row has its `drive_file_id`.
 2. Telugu language is inferred from locale (Tirupati, AP) — confirm with the
    user before relying on TE docs.
 3. Optional hardening: add a `pg_trgm` index for keyword fallback search, and
