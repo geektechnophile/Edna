@@ -74,9 +74,10 @@ _MODEL = None
 
 def vector_search(cur, lang: str, qvec: str, k: int):
     cur.execute(
-        """SELECT c.slug, c.lang, c.heading, c.content,
+        """SELECT d.slug, c.lang, c.heading, c.content,
                   1 - (c.embedding <=> %s::vector) AS similarity
              FROM garment_knowledge_chunks c
+             JOIN garment_knowledge_documents d ON d.id = c.document_id
             WHERE c.lang = %s
             ORDER BY c.embedding <=> %s::vector
             LIMIT %s""",
@@ -88,8 +89,9 @@ def vector_search(cur, lang: str, qvec: str, k: int):
 def trgm_fallback(cur, lang: str, question: str, k: int):
     """Keyword fallback when vector similarity is weak: top sections by trigram match."""
     cur.execute(
-        """SELECT c.slug, c.lang, c.heading, c.content, 0.0 AS similarity
+        """SELECT d.slug, c.lang, c.heading, c.content, 0.0 AS similarity
              FROM garment_knowledge_chunks c
+             JOIN garment_knowledge_documents d ON d.id = c.document_id
             WHERE c.lang = %s
               AND c.content %% %s
             ORDER BY similarity(c.content, %s) DESC
