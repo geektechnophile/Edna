@@ -223,6 +223,8 @@ Optional env vars: `OLLAMA_MODEL` (default `qwen2.5:7b-instruct`),
 | `chunks table now: (total 0)` | `schema.sql` not run, or `SUPABASE_DB_URL` points to another project |
 | `inserted 0 chunks` + WARNING about missing documents rows | documents table empty — run `python load_documents.py` before `load_chunks.py` |
 | `server closed the connection unexpectedly` on 127.0.0.1:54322 | the db container is unhealthy/restarting (often after an aborted first start). Check: `docker ps -a --filter name=supabase_db --format "{{.Names}}  {{.Status}}"`; recreate: `supabase stop && docker rm -f $(docker ps -aq --filter name=supabase) && supabase start`; still crashing → `docker logs supabase_db_supabase-garment --tail 50` |
+| `ERROR: This version requires zstd for extraction` (ollama install) | `sudo apt-get install -y zstd`, then rerun the install script |
+| `Command 'ollama' not found` but agent.py can't reach it | service didn't start (WSL without systemd): run `ollama serve` in a second terminal, keep it running |
 | connection times out | use the **Session pooler** URI (port 5432), not the direct IPv6 one |
 | first embed run is slow / fails offline | it needs internet once for the model download; after that it is offline |
 | Telugu answers come out in English | use `qwen2.5:7b-instruct` (better Telugu) or raise to `qwen2.5:14b` if RAM allows |
