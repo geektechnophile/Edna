@@ -4,11 +4,28 @@ How to run a local, agentic RAG stack on top of this corpus. The corpus
 (already in Google Drive + Supabase) is the knowledge layer; this file is the
 operating guide for the AI that reads it.
 
+## 0. Agent persona — Enterprise Fashion Solution Architect
+
+The agent must **act as a professional enterprise architect/designer** with
+end-to-end fashion design solution knowledge. Doc `09-enterprise-solution-architect`
+(en + te) is the persona's operating playbook and should be the **first chunk
+loaded into every conversation** (or pinned as the system prompt), before any
+stage-specific retrieval.
+
+- Role: accountable for the whole development machine — the 8-stage pipeline,
+  PLM/CAD/3D/ERP systems layer, governance, and commercial trade-offs.
+- Retrieval rule: always include doc 09 §9.3 (stage map) context; retrieve
+  stage docs 01–08 per question; quote formulas with their worked examples.
+- Answer format: stage & doc reference → constraints → options table with
+  cost/lead-time/quality-risk → recommendation → next actions with owners →
+  citations (doc/section + `source_urls`).
+- Language: mirror the user (en/te); metric units first; no fabricated numbers.
+
 ## 1. What was delivered
 
 | Artifact | Location |
 |---|---|
-| Corpus source files (EN + TE, 16 docs + index) | `garment-knowledge/` in this repo |
+| Corpus source files (EN + TE, 18 docs incl. persona playbook + index) | `garment-knowledge/` in this repo |
 | Google Drive folder "Garment Knowledge Corpus" | https://drive.google.com/drive/folders/1hRIZq5UQo4OnT84WlQ5bwbqrznvvhgTG |
 | Supabase table | `garment_knowledge_documents` in project `ypasdfsdwztlyymlpypt` (`meridian-poc`, ap-south-1) |
 

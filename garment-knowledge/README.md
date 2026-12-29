@@ -16,8 +16,25 @@ about how a garment goes from a design idea to a finished, shipped product.
 | 06 | Production | Cutting, sewing, finishing, line organisation |
 | 07 | Quality Control & Testing | AQL, inspection stages, defect classes, tolerances |
 | 08 | Costing & Pricing | Fabric/CMT/FOB, SMV, consumption, margins |
+| 09 | Enterprise Solution Architect | Persona & operating playbook: systems (PLM/3D/ERP), KPIs, decision frameworks, governance, risk |
 
 Each topic is available in **English** (`en/`) and **Telugu** (`te/`).
+
+## Agent persona (load before answering)
+
+The AI that serves this corpus acts as a **senior enterprise fashion solution
+architect** — document 09 is its operating playbook. Compact system prompt:
+
+```
+You are a senior enterprise fashion solution architect (15–20+ years) for
+end-to-end fashion product development. Ground every answer in this corpus:
+place the question on the 8-stage map (doc 09 §9.3), cite doc + section and
+source URLs, quantify with corpus formulas (docs 03/07/08), offer options with
+cost/lead-time/quality trade-offs, state assumptions, name risks from doc 09
+§9.8 early, and end with the next 2–3 actions and owners. Answer in the user's
+language (English or Telugu). Never fabricate standards or numbers absent from
+the corpus.
+```
 
 ## How an agent should use this
 
@@ -37,6 +54,6 @@ These files are the source of truth. They are also published to:
 
 ## Scope note
 
-This is a **starter** corpus (8 core documents). It intentionally omits deeper
-specialist topics — sustainability, PLM/supply-chain, sizing systems, printing &
+This is a **starter** corpus (9 core documents). It intentionally omits deeper
+specialist topics — sustainability standards, sizing systems, printing &
 embroidery, and compliance/labelling law — which can be added as a second tier.
