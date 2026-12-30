@@ -57,7 +57,7 @@ def _access_token(service_account: str = None) -> str:
 
 
 class DriveClient:
-    def __init__(self, token: str = None, service_account: str = None, retries: int = 3):
+    def __init__(self, token: str = None, service_account: str = None, retries: int = 4):
         self.token = token or _access_token(service_account)
         self.retries = retries
 
@@ -73,11 +73,18 @@ class DriveClient:
                     return resp.read(), resp.headers
             except urllib.error.HTTPError as e:
                 last = e
-                if e.code in (429, 500, 502, 503, 504) and attempt < self.retries - 1:
-                    time.sleep(2 ** attempt)
+                body = e.read().decode("utf-8", "replace")[:1000]
+                quota = e.code == 403 and (
+                    "rateLimitExceeded" in body
+                    or "userRateLimitExceeded" in body
+                    or "Quota exceeded" in body)
+                retryable = e.code in (429, 500, 502, 503, 504) or quota
+                if retryable and attempt < self.retries - 1:
+                    # Drive quota windows are per-minute; brief backoff is
+                    # not enough for 403 quota errors, so wait longer.
+                    time.sleep(10 * (2 ** attempt) if quota else 2 ** attempt)
                     continue
-                body = e.read().decode("utf-8", "replace")[:500]
-                raise DriveError(f"{method} {url} -> HTTP {e.code}: {body}") from e
+                raise DriveError(f"{method} {url} -> HTTP {e.code}: {body[:500]}") from e
         raise DriveError(str(last))
 
     def _json(self, method, path, payload=None, params=None):

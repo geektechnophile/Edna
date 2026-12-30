@@ -151,12 +151,13 @@ class DrivePipeline:
         self.registry = registry
         self.client = dc.DriveClient(service_account=args.service_account)
         self.pending = args.pending_folder
-        self.completed = self.client.ensure_folder(
-            args.parent_folder, args.completed_name) \
-            if args.completed_folder == dc.COMPLETED_FOLDER_ID else args.completed_folder
-        self.failed = self.client.ensure_folder(
-            args.parent_folder, args.failed_name) \
-            if args.failed_folder == dc.FAILED_FOLDER_ID else args.failed_folder
+        # Folder IDs are known by default; only look them up/create them by
+        # name when a caller explicitly passes an empty ID. Avoiding the
+        # parent-folder listing on every startup conserves Drive quota.
+        self.completed = args.completed_folder or self.client.ensure_folder(
+            args.parent_folder, args.completed_name)
+        self.failed = args.failed_folder or self.client.ensure_folder(
+            args.parent_folder, args.failed_name)
         log.debug("folders pending=%s completed=%s failed=%s",
                   self.pending, self.completed, self.failed)
 
