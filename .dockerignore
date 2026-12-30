@@ -1,0 +1,11 @@
+.git/
+.venv/
+**/__pycache__/
+avatar-ui/node_modules/
+avatar-ui/dist/
+avatar-ui/.env
+ingestion/out/
+ingestion/logs/
+ingestion/registry.sqlite3
+rag/chunks.jsonl
+rag/embeddings.jsonl

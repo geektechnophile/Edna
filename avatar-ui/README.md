@@ -11,6 +11,32 @@ project (`jinx-avatar-ui-new-version/`) and adapted to Edna: the backend is
 `server/edna_avatar_server.py` (same folder level as this README's `server/`),
 speaking the upstream v1 contract in [`docs/BACKEND_CONTRACT.md`](docs/BACKEND_CONTRACT.md).
 
+## Run it with Docker (recommended)
+
+UI build + nginx + Python server, containerised:
+
+    cd avatar-ui
+    cp .env.example .env      # edit SUPABASE_DB_URL / OLLAMA_* for your setup
+    docker compose up --build
+
+Open <http://localhost:8080> (or `AVATAR_UI_PORT` from `.env`). Two services:
+
+- **ui** — node builds the app (`npm ci && npm run build`), nginx serves
+  `dist/` and proxies `/avatar-ws` to the server with a 600s timeout
+  (CPU RAG answers are slow).
+- **server** — Python WebSocket backend (`avatar-ui/server/Dockerfile`,
+  CPU-only torch). Published on `127.0.0.1:8765` for debugging; the UI
+  itself only uses the nginx proxy.
+
+Ollama (and optionally Supabase) stay on the host: run `ollama serve` with
+a model pulled, and reach both via `host.docker.internal` as configured
+in `.env.example` (the local Supabase CLI publishes port 54322 on the
+host, so the example URL works as-is). After code changes,
+`docker compose up --build` rebuilds — layer caching keeps rebuilds
+fast unless dependencies changed. `docker compose down` stops everything.
+
+No Docker? The two-terminal route below runs the same pieces directly.
+
 ## Run it (two terminals)
 
 Prereqs: the RAG stack from the repo root README (chunks loaded into

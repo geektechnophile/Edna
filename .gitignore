@@ -10,6 +10,7 @@ __pycache__/
 # avatar UI build artifacts (npm install output / production bundle)
 avatar-ui/node_modules/
 avatar-ui/dist/
+avatar-ui/.env
 
 # ingestion pipeline runtime state/output (regenerated per run)
 ingestion/registry.sqlite3
