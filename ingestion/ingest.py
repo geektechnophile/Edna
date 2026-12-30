@@ -229,8 +229,13 @@ class DrivePipeline:
             if not match:
                 log.warning("failed %s: not found in FAILED folder", row["filename"])
                 continue
+            try:
+                self.client.move(match["id"], self.pending, self.failed)
+            except Exception as move_exc:
+                log.error("could not requeue %s (%r); left in FAILED",
+                          match["name"], move_exc)
+                continue
             self.registry.reset_failed(row["sha256"])
-            self.client.move(match["id"], self.pending, self.failed)
             moved += 1
             log.info("requeued %s -> PENDING", match["name"])
         return moved

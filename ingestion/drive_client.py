@@ -159,12 +159,25 @@ class DriveClient:
     # ── move (add + remove parent in ONE update = atomic-ish) ───────
     def move(self, file_id: str, dest_folder_id: str, current_parent: str,
              new_name: str = None) -> dict:
-        payload = {"addParents": dest_folder_id, "removeParents": current_parent}
-        if new_name:
-            payload["name"] = new_name
-        return self._json("PATCH", f"/files/{file_id}", payload,
-                          params={"supportsAllDrives": "true",
-                                  "fields": "id,name,parents"})
+        # Drive v3 expects addParents/removeParents as QUERY parameters,
+        # not JSON body fields. Putting them in the body is silently
+        # ignored by Drive (the file stays in its old folder), so verify
+        # the returned parents before callers treat the move as done.
+        payload = {"name": new_name} if new_name else None
+        resp = self._json(
+            "PATCH", f"/files/{file_id}", payload,
+            params={"supportsAllDrives": "true",
+                    "fields": "id,name,parents",
+                    "addParents": dest_folder_id,
+                    "removeParents": current_parent})
+        parents = resp.get("parents") or []
+        if parents and (dest_folder_id not in parents
+                        or current_parent in parents):
+            raise DriveError(
+                f"move verification failed for file {file_id}: "
+                f"expected parents to include {dest_folder_id} and exclude "
+                f"{current_parent}, got {parents}")
+        return resp
 
     @staticmethod
     def conflict_free_name(name: str, existing: set) -> str:
