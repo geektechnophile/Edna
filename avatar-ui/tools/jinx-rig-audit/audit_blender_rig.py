@@ -4,9 +4,12 @@
 Usage (pick one, on the machine that has the .blend file):
 
   # A) Blender binary (recommended, Ubuntu 24.04: `sudo apt install blender`)
+  #    Run from the repo root (paths below), or from the folder holding the
+  #    .blend+UI files use --python ../jinx-rig-audit/audit_blender_rig.py
   cp XP_Jinx_Rig.blend XP_Jinx_Rig_COPY.blend      # never work on the original
-  blender --background XP_Jinx_Rig_COPY.blend --python audit_blender_rig.py -- \
-      --out audit-report.json --ui-script XP_Jinx_rig_ui_blender_4.0x.py
+  blender --background /path/to/XP_Jinx_Rig_COPY.blend \
+      --python avatar-ui/tools/jinx-rig-audit/audit_blender_rig.py -- \
+      --out audit-report.json --ui-script /path/to/XP_Jinx_rig_ui_blender_4.0x.py
 
   # B) pip bpy wheel in a venv (python 3.11 for bpy 4.1, 3.12 for bpy >= 4.2)
   pip install bpy

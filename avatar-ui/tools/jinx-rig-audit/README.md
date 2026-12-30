@@ -19,9 +19,26 @@ that depend on the .blend are marked pending the audit run.
 ```bash
 sudo apt install blender            # Ubuntu 24.04 -> Blender 4.0.x
 cp XP_Jinx_Rig.blend XP_Jinx_Rig_COPY.blend   # NEVER touch the original
-blender --background XP_Jinx_Rig_COPY.blend --python audit_blender_rig.py -- \
+
+# Option A — from the repository root:
+blender --background /path/to/XP_Jinx_Rig_COPY.blend \
+    --python avatar-ui/tools/jinx-rig-audit/audit_blender_rig.py -- \
+    --out audit-report.json --ui-script /path/to/XP_Jinx_rig_ui_blender_4.0x.py
+
+# Option B — from the folder containing the .blend + UI script
+# (e.g. avatar-ui/tools/JinxRigBlender):
+blender --background XP_Jinx_Rig_COPY.blend \
+    --python ../jinx-rig-audit/audit_blender_rig.py -- \
     --out audit-report.json --ui-script XP_Jinx_rig_ui_blender_4.0x.py
 ```
+
+Note: `--python avatar-ui/tools/...` only works from the repo root. If your
+prompt already ends in `.../Edna/avatar-ui`, that path doubles to
+`avatar-ui/avatar-ui/...` and Blender reports "could not be opened" — use
+Option B (or absolute paths) instead. A `Detected N dependency cycles`
+line on load is Blender/depsgraph noise from the rig's own
+constraints/drivers, printed before the audit runs; it is non-fatal as
+long as `audit-report.json` is written.
 
 Alternative without a Blender binary (Python 3.11 venv for bpy 4.1,
 3.12 for bpy ≥ 4.2): `pip install bpy && python audit_blender_rig.py XP_Jinx_Rig_COPY.blend --out audit-report.json --ui-script XP_Jinx_rig_ui_blender_4.0x.py`.
