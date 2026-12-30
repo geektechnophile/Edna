@@ -19,7 +19,7 @@ UI build + nginx + Python server, containerised:
     cp .env.example .env      # edit SUPABASE_DB_URL / OLLAMA_* for your setup
     docker compose up --build
 
-Open <http://localhost:8080> (or `AVATAR_UI_PORT` from `.env`). Two services:
+Open <http://localhost:8090> (or `AVATAR_UI_PORT` from `.env`). Two services:
 
 - **ui** — node builds the app (`npm ci && npm run build`), nginx serves
   `dist/` and proxies `/avatar-ws` to the server with a 600s timeout
@@ -141,6 +141,14 @@ reference sheets) were not imported — the finished models in
 
 ## Troubleshooting
 
+- **Docker: a different website answers on the UI port** — another
+  container (or a Windows-side app forwarded into WSL) already owns
+  that host port, so the browser never reaches our nginx (check the
+  ui container actually started: `docker compose ps`). Find the
+  squatter with `docker ps --filter publish=<port>` or
+  `ss -ltnp | grep :<port>`, then either stop it or set
+  `AVATAR_UI_PORT` in `.env` to a free port and
+  `docker compose up -d --force-recreate ui`. Default is 8090.
 - **Docker: `Bind for 0.0.0.0:8765 failed: port is already allocated`** — a
   host-side `edna_avatar_server.py` from a non-Docker run (or a leftover
   container) holds 8765. The server publishes **no** host port by
