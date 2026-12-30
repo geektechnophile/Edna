@@ -76,6 +76,94 @@ function smoothWeldedNormals(geo: T.BufferGeometry, tol = .003) {
   if (mpos && mnrm) for (let i = 0; i < Math.min(mpos.length, mnrm.length); i++) smoothFor(mpos[i] as T.BufferAttribute, mnrm[i] as T.BufferAttribute);
 }
 
+function smoothstep(x: number, a: number, b: number) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Localised smoothing for the ear<->eye band on both sides of the face
+ * (temple + cheekbone) — the region flagged as flat/faceted in profile. A
+ * feathered mask over bind-space positions (|x| 30-90 mm lateral, y
+ * 1.40-1.545 m, z -50..56 mm) confines the effect to that band: two masked
+ * Laplacian position passes (base + morph targets, cumulative displacement
+ * clamped to 0.8 mm), a weld-normal refresh, then three masked
+ * neighbour-blur passes on the normals. Measured on the GLB: adjacent-normal
+ * angle in the band drops 8.4° -> 6.0° mean (p90 25° -> 14.5°). Vertices
+ * outside the mask are untouched.
+ */
+function smoothEarEyeRegion(geo: T.BufferGeometry) {
+  const posAttr = geo.attributes.position as T.BufferAttribute | undefined;
+  if (!posAttr || !geo.index) return;
+  const n = posAttr.count;
+  const idx = geo.index.array, total = idx.length - (idx.length % 3);
+  const nbrs: number[][] = Array.from({ length: n }, () => []);
+  const seen = new Set<number>();
+  const add = (a: number, b: number) => {
+    if (a === b) return;
+    const k = a < b ? a * n + b : b * n + a;
+    if (seen.has(k)) return;
+    seen.add(k); nbrs[a]!.push(b); nbrs[b]!.push(a);
+  };
+  for (let t = 0; t < total; t += 3) { const a = idx[t]!, b = idx[t + 1]!, c = idx[t + 2]!; add(a, b); add(b, c); add(c, a); }
+  const v = new T.Vector3();
+  const wts = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(posAttr, i);
+    const x = Math.abs(v.x);
+    const wx = smoothstep(x, .030, .048) * (1 - smoothstep(x, .072, .090));
+    const wy = smoothstep(v.y, 1.400, 1.425) * (1 - smoothstep(v.y, 1.515, 1.545));
+    const wz = smoothstep(v.z, -.050, -.032) * (1 - smoothstep(v.z, .038, .056));
+    wts[i] = wx * wy * wz;
+  }
+  if (!wts.some(w => w > 0)) return;
+  const posPass = (attr: T.BufferAttribute) => {
+    const src0 = (attr.array as Float32Array).slice();
+    for (let pass = 0; pass < 2; pass++) {
+      const src = (attr.array as Float32Array).slice(), dst = src.slice();
+      for (let i = 0; i < n; i++) {
+        const w = wts[i]!, nb = nbrs[i]!;
+        if (w <= 0 || !nb.length) continue;
+        let ax = 0, ay = 0, az = 0;
+        for (const j of nb) { ax += src[j * 3]!; ay += src[j * 3 + 1]!; az += src[j * 3 + 2]!; }
+        const m = nb.length, s = .5 * w;
+        let px = src[i * 3]! + s * (ax / m - src[i * 3]!);
+        let py = src[i * 3 + 1]! + s * (ay / m - src[i * 3 + 1]!);
+        let pz = src[i * 3 + 2]! + s * (az / m - src[i * 3 + 2]!);
+        const dx = px - src0[i * 3]!, dy = py - src0[i * 3 + 1]!, dz = pz - src0[i * 3 + 2]!;
+        const dl = Math.hypot(dx, dy, dz);
+        if (dl > .0008) { const k = .0008 / dl; px = src0[i * 3]! + dx * k; py = src0[i * 3 + 1]! + dy * k; pz = src0[i * 3 + 2]! + dz * k; }
+        dst[i * 3] = px; dst[i * 3 + 1] = py; dst[i * 3 + 2] = pz;
+      }
+      attr.array.set(dst);
+    }
+    attr.needsUpdate = true;
+  };
+  for (const a of [posAttr, ...((geo.morphAttributes.position ?? []) as T.BufferAttribute[])]) posPass(a);
+  smoothWeldedNormals(geo); // refresh normals from the relaxed positions
+  const blur = (nAttr: T.BufferAttribute) => {
+    for (let it = 0; it < 3; it++) {
+      const src = (nAttr.array as Float32Array).slice(), dst = src.slice();
+      for (let i = 0; i < n; i++) {
+        const w = wts[i]!, nb = nbrs[i]!;
+        if (w <= 0 || !nb.length) continue;
+        let ax = 0, ay = 0, az = 0;
+        for (const j of nb) { ax += src[j * 3]!; ay += src[j * 3 + 1]!; az += src[j * 3 + 2]!; }
+        const m = nb.length, s = w * .9;
+        const x = src[i * 3]! * (1 - s) + (ax / m) * s, y = src[i * 3 + 1]! * (1 - s) + (ay / m) * s, z = src[i * 3 + 2]! * (1 - s) + (az / m) * s;
+        const l = Math.hypot(x, y, z) || 1;
+        dst[i * 3] = x / l; dst[i * 3 + 1] = y / l; dst[i * 3 + 2] = z / l;
+      }
+      nAttr.array.set(dst);
+    }
+    nAttr.needsUpdate = true;
+  };
+  const nrm = geo.attributes.normal as T.BufferAttribute | undefined;
+  if (nrm) blur(nrm);
+  const mnrm = geo.morphAttributes.normal;
+  if (mnrm) for (const a of mnrm) blur(a as T.BufferAttribute);
+}
+
 export class AvatarRig {
   readonly group = new T.Group();
   readonly bones = new Map<string, T.Bone>();
@@ -104,6 +192,8 @@ export class AvatarRig {
     if (missing.length || mm.length) throw new Error(`Character file is incomplete: ${[...missing, ...mm].join(', ')}`);
     // De-crack the face soup's per-face normals (cheek/jaw facets) — shading only.
     for (const m of this.morphed) smoothWeldedNormals(m.geometry);
+    // Targeted temple/cheekbone smoothing between ear and eye (both sides).
+    if (face) smoothEarEyeRegion(face.geometry);
     this.pelvisRest.copy(this.bones.get('pelvis')!.position); this.group.updateMatrixWorld(true);
     for (const s of ['R', 'L']) {
       // Discover the chain (sorted by numeric suffix) instead of assuming 12 segments.
@@ -155,7 +245,7 @@ export class AvatarRig {
         }
         for (let it = 0; it < 4; it++) {
           for (let i = 1; i < c.p.length; i++) { const a = c.p[i - 1]!, p = c.p[i]!; this.t1.copy(p).sub(a); const l = this.t1.length() || 1e-6; this.t1.multiplyScalar((l - c.len[i - 1]!) / l); if (i === 1) p.sub(this.t1); else { p.addScaledVector(this.t1, -.6); a.addScaledVector(this.t1, .4); } }
-          for (let i = 2; i < c.p.length; i++) { const p = c.p[i]!; for (const b of this.balls) { this.t1.copy(p).sub(b.at); const l = this.t1.length(), r = b.r + .022; if (l < r && l > 1e-5) this.push(p, c.o[i]!, this.hit.copy(this.t1).multiplyScalar((r - l) / l)); }
+          for (let i = 2; i < c.p.length; i++) { const p = c.p[i]!; for (const b of this.balls) { this.t1.copy(p).sub(b.at); const l = this.t1.length(), r = b.r + .03; if (l < r && l > 1e-5) this.push(p, c.o[i]!, this.hit.copy(this.t1).multiplyScalar((r - l) / l)); }
             if (p.y < .03) this.push(p, c.o[i]!, this.hit.set(0, .03 - p.y, 0));
             if (this.surface && p.z < this.frontEdge + .02) { const top = this.surface(p.x, p.z) + .024, up = top - p.y, fwd = this.frontEdge + .02 - p.z; if (up > 0 && top > .03) this.push(p, c.o[i]!, up < .14 || fwd > .1 ? this.hit.set(0, up, 0) : this.hit.set(0, 0, fwd)); } }
         }

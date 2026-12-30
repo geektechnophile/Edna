@@ -133,6 +133,59 @@ describe('face soup normal smoothing', () => {
   });
 });
 
+describe('ear-eye region smoothing', () => {
+  it('smooths only the masked temple band (both sides), displacement-clamped, control strip untouched', () => {
+    const f = fakeScene();
+    const geo = new T.BufferGeometry();
+    const P: number[] = [], N: number[] = [], idx: number[] = [];
+    const strip = (y0: number, y1: number, base: number) => {
+      const start = P.length / 3;
+      for (let i = 0; i < 20; i++) { const x = -.095 + i * .01; P.push(x, y0, base + (i % 2 ? .004 : -.004)); N.push(0, 0, 1); }
+      for (let i = 0; i < 20; i++) { const x = -.095 + i * .01; P.push(x, y1, base); N.push(0, 0, 1); }
+      for (let i = 0; i < 19; i++) {
+        const a = start + i, b = start + i + 1, c = start + 20 + i, d = start + 21 + i;
+        idx.push(a, b, c, b, d, c);
+      }
+      return start;
+    };
+    const masked = strip(1.465, 1.495, .02);   // inside ear<->eye mask band
+    const control = strip(1.20, 1.23, .02);    // same ridge shape, outside mask (y too low)
+    geo.setAttribute('position', new T.Float32BufferAttribute(P, 3));
+    geo.setAttribute('normal', new T.Float32BufferAttribute(N, 3));
+    geo.setIndex(idx);
+    geo.morphAttributes.position = ['jawOpen', 'eyeBlinkL', 'eyeBlinkR', 'mouthSmileL', 'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'browInnerUp']
+      .map(nm => { const a = new T.Float32BufferAttribute(new Float32Array((P.length / 3) * 3), 3); a.name = nm; return a; });
+    const before = (geo.attributes.position.array as Float32Array).slice();
+    f.face.geometry.dispose(); f.face.geometry = geo;
+    makeRig(f.scene);
+    const pos = geo.attributes.position as T.BufferAttribute;
+    expect(pos.count).toBe(P.length / 3); // no topology change
+    const at = (i: number) => new T.Vector3().fromBufferAttribute(pos, i);
+    // control strip: positions bit-identical
+    for (let i = control; i < control + 40; i++) expect(at(i).distanceTo(new T.Vector3(before[i * 3]!, before[i * 3 + 1]!, before[i * 3 + 2]!))).toBeLessThan(1e-9);
+    // masked strip centre (x~0.005, outside lateral band): unchanged
+    expect(at(masked + 10).x).toBeCloseTo(before[(masked + 10) * 3]!, 6);
+    expect(at(masked + 10).z).toBeCloseTo(before[(masked + 10) * 3 + 2]!, 6);
+    // masked verts: moved but clamped to 0.8mm
+    let maxDisp = 0;
+    for (let i = masked; i < masked + 40; i++) maxDisp = Math.max(maxDisp, at(i).distanceTo(new T.Vector3(before[i * 3]!, before[i * 3 + 1]!, before[i * 3 + 2]!)));
+    expect(maxDisp).toBeGreaterThan(1e-4);
+    expect(maxDisp).toBeLessThanOrEqual(.00081);
+    // masked ridge shades smoother than the identical control ridge
+    const nrm = geo.attributes.normal as T.BufferAttribute;
+    const atN = (i: number) => new T.Vector3().fromBufferAttribute(nrm, i);
+    const meanAngle = (rowStart: number) => {
+      let s = 0, c = 0;
+      for (let i = 0; i < 19; i++) {
+        const x0 = Math.abs(P[(rowStart + i) * 3]!), x1 = Math.abs(P[(rowStart + i + 1) * 3]!);
+        if (x0 >= .04 && x1 <= .07) { s += atN(rowStart + i).angleTo(atN(rowStart + i + 1)); c++; }
+      }
+      return s / c;
+    };
+    expect(meanAngle(masked)).toBeLessThan(meanAngle(control) * .7);
+  });
+});
+
 describe('cursor turntable yaw', () => {
   it('apply() premultiplies the turntable yaw over the engine root rotation', () => {
     const rig = makeRig(fakeScene().scene);
