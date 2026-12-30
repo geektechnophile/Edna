@@ -18,6 +18,64 @@ const UP = new T.Vector3(0, 1, 0);
 interface Chain { bones: T.Bone[]; rest: T.Vector3[]; len: number[]; dir: T.Vector3[]; p: T.Vector3[]; o: T.Vector3[] }
 interface Ball { bone: T.Bone; off: T.Vector3; r: number; at: T.Vector3 }
 
+/**
+ * Smooths shading across the legacy GLB's non-indexed triangle soup. Duplicate
+ * corners sit ~1-3 mm apart (decimation cracks) with inconsistent per-face
+ * normals, which reads as hard facets on the cheeks/jaw. Vertices are greedily
+ * clustered by centroid proximity; every cluster receives the area-weighted
+ * average of its triangles' face normals (base normals, plus morph-target
+ * normals when present). Positions, topology, morph shapes and skinning are
+ * untouched — shading only.
+ */
+function smoothWeldedNormals(geo: T.BufferGeometry, tol = .003) {
+  const pos = geo.attributes.position as T.BufferAttribute | undefined;
+  if (!pos) return;
+  const n = pos.count, v = new T.Vector3();
+  const cluster = new Int32Array(n).fill(-1);
+  const sums: T.Vector3[] = [], counts: number[] = [];
+  const grid = new Map<string, number[]>();
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, i);
+    const cx = Math.floor(v.x / tol), cy = Math.floor(v.y / tol), cz = Math.floor(v.z / tol);
+    let best = -1, bestD = tol;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const j of grid.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
+        const c = cluster[j]!;
+        const d = sums[c]!.clone().multiplyScalar(1 / counts[c]!).distanceTo(v);
+        if (d < bestD) { bestD = d; best = c; }
+      }
+    }
+    if (best < 0) { best = sums.length; sums.push(new T.Vector3()); counts.push(0); }
+    cluster[i] = best; sums[best]!.add(v); counts[best]!++;
+    const key = `${cx},${cy},${cz}`; let arr = grid.get(key); if (!arr) { arr = []; grid.set(key, arr); } arr.push(i);
+  }
+  const smoothFor = (pAttr: T.BufferAttribute, nAttr: T.BufferAttribute) => {
+    const acc = sums.map(() => new T.Vector3());
+    const A = new T.Vector3(), B = new T.Vector3(), C = new T.Vector3(), ab = new T.Vector3(), ac = new T.Vector3(), fn = new T.Vector3();
+    const idx = geo.index?.array, total = (idx ? idx.length : n) - ((idx ? idx.length : n) % 3);
+    for (let t = 0; t < total; t += 3) {
+      const ia = idx ? idx[t]! : t, ib = idx ? idx[t + 1]! : t + 1, ic = idx ? idx[t + 2]! : t + 2;
+      A.fromBufferAttribute(pAttr, ia); B.fromBufferAttribute(pAttr, ib); C.fromBufferAttribute(pAttr, ic);
+      fn.crossVectors(ab.subVectors(B, A), ac.subVectors(C, A)); // magnitude = 2*area (area weighting)
+      acc[cluster[ia]!]!.add(fn); acc[cluster[ib]!]!.add(fn); acc[cluster[ic]!]!.add(fn);
+    }
+    for (let i = 0; i < n; i++) {
+      const a = acc[cluster[i]!]!;
+      if (a.lengthSq() > 1e-12) { a.normalize(); nAttr.setXYZ(i, a.x, a.y, a.z); }
+    }
+    nAttr.needsUpdate = true;
+  };
+  let nrm = geo.attributes.normal as T.BufferAttribute | undefined;
+  if (!nrm) {
+    const arr = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) arr[i * 3 + 2] = 1;
+    nrm = new T.BufferAttribute(arr, 3); geo.setAttribute('normal', nrm);
+  }
+  smoothFor(pos, nrm);
+  const mpos = geo.morphAttributes.position, mnrm = geo.morphAttributes.normal;
+  if (mpos && mnrm) for (let i = 0; i < Math.min(mpos.length, mnrm.length); i++) smoothFor(mpos[i] as T.BufferAttribute, mnrm[i] as T.BufferAttribute);
+}
+
 export class AvatarRig {
   readonly group = new T.Group();
   readonly bones = new Map<string, T.Bone>();
@@ -44,6 +102,8 @@ export class AvatarRig {
       ?? this.morphed.find(m => REQUIRED_MORPHS.every(n => m.morphTargetDictionary?.[n] !== undefined));
     const missing = REQUIRED_BONES.filter(b => !this.bones.has(b)), mm = REQUIRED_MORPHS.filter(n => face?.morphTargetDictionary?.[n] === undefined);
     if (missing.length || mm.length) throw new Error(`Character file is incomplete: ${[...missing, ...mm].join(', ')}`);
+    // De-crack the face soup's per-face normals (cheek/jaw facets) — shading only.
+    for (const m of this.morphed) smoothWeldedNormals(m.geometry);
     this.pelvisRest.copy(this.bones.get('pelvis')!.position); this.group.updateMatrixWorld(true);
     for (const s of ['R', 'L']) {
       // Discover the chain (sorted by numeric suffix) instead of assuming 12 segments.
@@ -59,6 +119,7 @@ export class AvatarRig {
       this.balls.push({ bone: this.bones.get(b)!, off: new T.Vector3(x, y, z), r, at: V() });
     };
     ball('chest', 0, .06, .01, .115); ball('chest', .07, .12, 0, .085); ball('chest', -.07, .12, 0, .085); ball('spine', 0, .03, .02, .105); ball('pelvis', .06, -.02, 0, .115); ball('pelvis', -.06, -.02, 0, .115); ball('pelvis', 0, -.02, .1, .1); ball('neck', 0, .02, 0, .062); // front-centre pelvis ball: swinging braids/cloth drape over the thighs when seated, not down the lap centre
+    ball('chest', 0, .15, -.04, .105); ball('spine', 0, .08, -.05, .1); ball('neck', 0, .02, -.04, .07); // back balls: the torso back sits ~0.09-0.10 m behind the spine axis (measured from jinx-full.glb); without these, braid tips sink into the shoulder blades/lower back
     for (const s of ['R', 'L']) { const k = s === 'R' ? -1 : 1; ball(`upperarm_${s}`, k * .02, -.08, 0, .05); ball(`forearm_${s}`, 0, -.02, 0, .045); ball(`thigh_${s}`, k * .01, -.14, 0, .085); ball(`thigh_${s}`, k * .02, -.32, 0, .07); }
     this.fringe = ['fringe_1', 'fringe_2', 'fringe_3'].map(n => this.bones.get(n)!).filter(Boolean);
   }
@@ -92,7 +153,7 @@ export class AvatarRig {
           const p = c.p[i]!, o = c.o[i]!; this.t1.copy(p).sub(o).multiplyScalar(.978); o.copy(p); p.add(this.t1); p.y -= 9.8 * STEP * STEP;
           if (i < 4) { this.t2.copy(c.dir[i - 1]!).applyQuaternion(hq).multiplyScalar(c.len[i - 1]!).add(c.p[i - 1]!); p.lerp(this.t2, [.10, .03, .01][i - 1]!); }
         }
-        for (let it = 0; it < 3; it++) {
+        for (let it = 0; it < 4; it++) {
           for (let i = 1; i < c.p.length; i++) { const a = c.p[i - 1]!, p = c.p[i]!; this.t1.copy(p).sub(a); const l = this.t1.length() || 1e-6; this.t1.multiplyScalar((l - c.len[i - 1]!) / l); if (i === 1) p.sub(this.t1); else { p.addScaledVector(this.t1, -.6); a.addScaledVector(this.t1, .4); } }
           for (let i = 2; i < c.p.length; i++) { const p = c.p[i]!; for (const b of this.balls) { this.t1.copy(p).sub(b.at); const l = this.t1.length(), r = b.r + .022; if (l < r && l > 1e-5) this.push(p, c.o[i]!, this.hit.copy(this.t1).multiplyScalar((r - l) / l)); }
             if (p.y < .03) this.push(p, c.o[i]!, this.hit.set(0, .03 - p.y, 0));

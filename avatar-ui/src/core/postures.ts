@@ -18,7 +18,7 @@ export interface Frame {
 export const ANKLE: V3 = [.124, .141, -0.0325];
 const POSES = ARMS as unknown as Record<string, Arm>;
 export const armPose = (name: string, side: 'R' | 'L'): Arm => {
-  const p = POSES[name === 'rest' && side === 'L' ? 'restGun' : name]; /* the left hand hangs clear of the holster */ if (!p) throw new Error('unknown arm pose ' + name);
+  const p = POSES[name]; if (!p) throw new Error('unknown arm pose ' + name); /* both sides share the pose, mirrored below — symmetric rest arms */
   if (side === 'R') return p;
   const m = (v: V3): V3 => [v[0], -v[1], -v[2]];
   return { shoulder: m(p.shoulder), upperarm: m(p.upperarm), forearm: m(p.forearm), wrist: m(p.wrist) };

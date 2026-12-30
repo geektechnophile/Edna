@@ -100,6 +100,39 @@ describe('engine preset morphs (legacy canonical set)', () => {
   });
 });
 
+describe('face soup normal smoothing', () => {
+  it('averages normals across cracked shared corners without moving vertices', () => {
+    const f = fakeScene();
+    const geo = new T.BufferGeometry();
+    // Two triangles sharing an edge; duplicate corners offset ~1-1.4 mm (decimation
+    // cracks), second triangle bent away, input normals deliberately inconsistent.
+    const P = [0, 0, 0, .02, 0, 0, .02, .02, 0, .021, 0, .001, .04, .02, -.01, .02, .02, .001];
+    geo.setAttribute('position', new T.Float32BufferAttribute(P, 3));
+    geo.setAttribute('normal', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0], 3));
+    geo.morphAttributes.position = ['jawOpen', 'eyeBlinkL', 'eyeBlinkR', 'mouthSmileL', 'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'browInnerUp']
+      .map(n => { const a = new T.Float32BufferAttribute(new Float32Array(18), 3); a.name = n; return a; });
+    f.face.geometry.dispose(); f.face.geometry = geo;
+    makeRig(f.scene);
+    const nrm = geo.attributes.normal as T.BufferAttribute;
+    const at = (i: number) => new T.Vector3().fromBufferAttribute(nrm, i);
+    // shared-corner families (verts 1/3 and 2/5) now shade identically
+    expect(at(1).angleTo(at(3))).toBeLessThan(1e-3);
+    expect(at(2).angleTo(at(5))).toBeLessThan(1e-3);
+    // and the shared normal lies between the two triangles' face normals
+    const tri1n = new T.Vector3(0, 0, 1);
+    const tri2n = new T.Vector3().crossVectors(
+      new T.Vector3(.04, .02, -.01).sub(new T.Vector3(.021, 0, .001)),
+      new T.Vector3(.02, .02, .001).sub(new T.Vector3(.021, 0, .001))).normalize();
+    const between = at(1).angleTo(tri1n);
+    expect(between).toBeGreaterThan(.05);
+    expect(between).toBeLessThan(tri1n.angleTo(tri2n));
+    expect(at(1).angleTo(tri2n)).toBeLessThan(tri1n.angleTo(tri2n));
+    // positions untouched (shading-only change; float32 storage rounds the literals)
+    const stored = (geo.attributes.position as T.BufferAttribute).array as Float32Array;
+    for (let i = 0; i < P.length; i++) expect(stored[i]).toBeCloseTo(P[i]!, 6);
+  });
+});
+
 describe('cursor turntable yaw', () => {
   it('apply() premultiplies the turntable yaw over the engine root rotation', () => {
     const rig = makeRig(fakeScene().scene);
