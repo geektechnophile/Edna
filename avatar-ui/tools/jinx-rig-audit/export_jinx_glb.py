@@ -56,7 +56,9 @@ def main() -> int:
     ap.add_argument("blend", nargs="?", default=None, help="path to a COPY of the .blend (pip-bpy mode)")
     ap.add_argument("--mapping", required=True, help="bone-mapping.json (canonical -> XP source name)")
     ap.add_argument("--out", default="jinx-xp-full.glb")
-    args = ap.parse_args()
+    # Blender binary mode: only parse args after `--` (see audit_blender_rig.py).
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    args = ap.parse_args(argv)
 
     try:
         import bpy  # noqa: PLC0415
@@ -117,8 +119,11 @@ def main() -> int:
     selected = 0
     for obj in bpy.data.objects:
         if obj.type in ("ARMATURE", "MESH"):
-            obj.select_set(True)
-            selected += 1
+            try:
+                obj.select_set(True)
+                selected += 1
+            except Exception as exc:  # hidden/excluded objects can't be selected
+                print(f"[export] skipping unselectable {obj.name}: {exc}")
     bpy.context.view_layer.objects.active = arm
 
     out_path = Path(args.out).expanduser().resolve()
@@ -128,6 +133,7 @@ def main() -> int:
         "export_rest_position_armature": True, "export_yup": True,
         "export_apply": False, "export_morph": True,
         "export_animations": False, "export_skins": True,
+        "export_def_bones": True,  # deform bones only: skip Rigify CTRL/cloth helper bones
     }
     op_props = {p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties}
     kwargs = {k: v for k, v in wanted.items() if k in op_props}

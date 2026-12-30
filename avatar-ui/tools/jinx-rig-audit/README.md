@@ -38,7 +38,16 @@ prompt already ends in `.../Edna/avatar-ui`, that path doubles to
 Option B (or absolute paths) instead. A `Detected N dependency cycles`
 line on load is Blender/depsgraph noise from the rig's own
 constraints/drivers, printed before the audit runs; it is non-fatal as
-long as `audit-report.json` is written.
+long as `audit-report.json` is written. (Observed on Blender 4.0.2: all 78
+cycles are in the secondary spline chains — `Shoes_Cloth_CTRL.*`,
+`Hair_CTRL.*`, `FWD_Hair_*` — where each segment Damped-Tracks the next
+while bone parenting runs back the other way. Core body/face chains were
+not among them. Blender evaluates these with cycle-breaking; they do not
+affect a rest-pose GLB export.) Also note the load message "scripts
+disabled … skipping 'XP_Jinx_rig_ui_blender_3.6x.py'": the blend embeds the
+3.6x UI script as a text block that won't auto-run with trusted scripts
+off — for GUI panel use on Blender 4.x, run the provided 4.0x file manually
+(the audit does not need the panel).
 
 Alternative without a Blender binary (Python 3.11 venv for bpy 4.1,
 3.12 for bpy ≥ 4.2): `pip install bpy && python audit_blender_rig.py XP_Jinx_Rig_COPY.blend --out audit-report.json --ui-script XP_Jinx_rig_ui_blender_4.0x.py`.

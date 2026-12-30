@@ -87,20 +87,26 @@ def audit(bpy, ui_script: Path | None) -> dict:
     report: dict = {}
     report["blender_version"] = bpy.app.version_string
     report["blend_filepath"] = bpy.data.filepath
-    report["rigify_addon_enabled"] = "rigify" in bpy.context.preferences.addons
+    report["rigify_addon_enabled"] = safe(
+        lambda: bpy.context.preferences.addons.get("rigify") is not None, None)
 
     # --- drivers (broken detection) -------------------------------------
     def driver_issues(drivers, owner: str) -> list[dict]:
+        # animation_data.drivers holds FCurves; the Driver (variables/type)
+        # lives on fcurve.driver. Read variables from there.
         out = []
         for drv in drivers or []:
+            inner = getattr(drv, "driver", drv)
             broken = []
-            for var in getattr(drv, "variables", []) or []:
+            for var in getattr(inner, "variables", []) or []:
                 for tgt in getattr(var, "targets", []) or []:
                     if getattr(tgt, "id", None) is None:
                         broken.append(var.name)
-            if broken or not getattr(drv, "is_valid", True):
+            is_valid = getattr(inner, "is_valid", getattr(drv, "is_valid", True))
+            if broken or not is_valid:
                 out.append({"owner": owner, "data_path": drv.data_path,
-                            "array_index": drv.array_index, "broken_variables": broken})
+                            "array_index": drv.array_index, "broken_variables": broken,
+                            "driver_type": getattr(inner, "type", None)})
         return out
 
     report["broken_drivers"] = []
@@ -280,8 +286,10 @@ def main() -> int:
     ap.add_argument("blend", nargs="?", default=None, help="path to a COPY of XP_Jinx_Rig.blend (pip-bpy mode)")
     ap.add_argument("--out", default="audit-report.json")
     ap.add_argument("--ui-script", default=None)
-    # Blender binary mode passes args after `--`; argparse sees them the same way.
-    args = ap.parse_args()
+    # Blender binary mode: sys.argv contains Blender's own CLI
+    # (--background, --python, ...). Only args after `--` belong to us.
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    args = ap.parse_args(argv)
 
     out_path = Path(args.out)
     blend_path = Path(args.blend).expanduser() if args.blend else None
