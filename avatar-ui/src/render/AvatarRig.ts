@@ -29,8 +29,13 @@ export class AvatarRig {
     if (missing.length || mm.length) throw new Error(`Character file is incomplete: ${[...missing, ...mm].join(', ')}`);
     this.pelvisRest.copy(this.bones.get('pelvis')!.position); this.group.updateMatrixWorld(true);
     for (const s of ['R', 'L']) {
-      const bones = Array.from({ length: 12 }, (_, i) => this.bones.get(`braid_${s}_${String(i + 1).padStart(2, '0')}`)!), rest = bones.map(b => b.getWorldPosition(V()));
-      const end = rest[11]!.clone().multiplyScalar(2).sub(rest[10]!); rest.push(end); const dir = bones.map((_, i) => rest[i + 1]!.clone().sub(rest[i]!));
+      // Discover the chain (sorted by numeric suffix) instead of assuming 12
+      // segments: legacy models carry braid_<s>_01..12, the XP rig 01..09.
+      const bones = [...this.bones.values()]
+        .filter(b => new RegExp(`^braid_${s}_\\d+$`).test(b.name))
+        .sort((a, b) => parseInt(a.name.slice(-2), 10) - parseInt(b.name.slice(-2), 10));
+      const rest = bones.map(b => b.getWorldPosition(V())), last = rest.length - 1;
+      const end = rest[last]!.clone().multiplyScalar(2).sub(rest[last - 1]!); rest.push(end); const dir = bones.map((_, i) => rest[i + 1]!.clone().sub(rest[i]!));
       this.chains.push({ bones, rest, len: dir.map(d => d.length()), dir: dir.map(d => d.normalize()), p: rest.map(r => r.clone()), o: rest.map(r => r.clone()) });
     }
     const ball = (b: string, x: number, y: number, z: number, r: number) => this.balls.push({ bone: this.bones.get(b)!, off: new T.Vector3(x, y, z), r, at: V() });

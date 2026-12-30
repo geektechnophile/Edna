@@ -6,13 +6,39 @@ Source kit (Drive `3d-models/Jinx Character Rig Blender/`):
 real-time conversational avatar (idle, emotion, lip-sync) in Edna's web
 engine, and rebuild cleanly from it if it can.
 
-**Status: blend audit not yet run.** The 279 MB blend cannot be pulled into
-the sandbox (Drive connector caps downloads at 100 MB; no Blender there),
-so this folder contains the exact audit/export tooling and the architecture
-to execute on your Ubuntu machine, plus a provisional scoreboard based on
-the UI script (identifiably a Rigify-generated rig UI — see
-`audit-report.json`). Nothing below about bones/shape keys is guessed: rows
-that depend on the .blend are marked pending the audit run.
+**Status: audit complete (2026-12-30, Blender 4.0.2, real run —
+`audit-report.json`, status `ok`, 0 section errors).** Headlines:
+
+- **Two armatures:** `XP_Jinx_Rig` (1,115 bones, 281 deform) + a leftover
+  Rigify `metarig` template (174 bones) that must be excluded from export.
+- **Body rig: complete.** Clean DEF spine chain (7 segments), full limb
+  chains with twist segments, fingers + palm bones, 8 IK constraints with
+  pole targets, working `IK_FK`/`IK_Stretch`/`IK_parent`/`pole_*` switches,
+  **0 broken drivers, 0 broken constraints**.
+- **Face rig: complete but purely bone-driven.** Full Rigify facial set
+  (brow B/T rows, lids, lips, jaw/jaw_master/chin, 3-segment tongue,
+  nose/cheek/forehead/temple, eye + iris + eye_master). Shape keys are
+  almost empty: only `Eye_Size` (eyes) and one unexplained `Key 1` (Head,
+  currently at value 1.0) — **0 ARKit matches, 0 viseme matches**. So
+  lip-sync/emotion go through the viseme-bake branch below.
+- **Meshes: light.** 14 real character meshes (the rest of the 280 objects
+  are Rigify widget shapes), **36,798 tris total** (Head 22,381; Hair
+  7,332) — lighter than the current 101k-tri web rig, no decimation forced.
+  5 of 6 materials are Principled-based; one eye material
+  (`F_MED_UproarBraids_Head.002`, additive emissive) is glTF-risky and will
+  lose its glow (acceptable, or author a Principled replacement later).
+  Textures: 30 images whose paths point at the author's machine — whether
+  they are packed in the blend is confirmed by `probe_rig_details.py`.
+- **Actions:** no body/idle/gesture clips. Only 4 `xpShape_*` pose actions
+  (lip up/lower, Punch, Two_Fingers — the last two use `Finger_Shapes`
+  bones): hand-shape bonuses, not a pose library.
+- **Export gotcha solved in `export_jinx_glb.py`:** Rigify parents face/
+  arm/leg DEF bones under ORG control chains, so a deform-only export would
+  orphan those joints (rotating `head` wouldn't carry the face). The
+  exporter now *flattens* DEF parenting onto DEF counterparts
+  (ORG-spine.006 → DEF-spine.006…) with rest-position verification, selects
+  only the 14 real meshes, excludes the metarig, and renames `Head`→`face`
+  (the mesh name `AvatarRig.ts` requires morphs on).
 
 ## Run the audit (your machine, ~1 minute)
 
@@ -59,23 +85,24 @@ sets, triangle counts, materials with glTF-risk shader nodes, modifiers,
 actions/NLA, hair-curve objects, linked libraries, and a cross-check of
 every collection/bone name the UI script references.
 
-## Readiness scoreboard (provisional — blend rows pending audit)
+## Readiness scoreboard (real audit, 2026-12-30)
 
-| Capability | Verdict | Evidence / what the audit must confirm |
+| Capability | Verdict | Evidence |
 |---|---|---|
-| Conversational idle (breathing, weight shift, nods, auto-blink) | **NEEDS MAPPING** | Rigify spine/head/limb rigs support FK posing; no idle clip is authored by the UI script. Edna's TS engine already generates idle/blink/saccades procedurally — reuse it, drive XP bones instead of assuming clips. |
-| Pose library (wave, point, explain, crossed arms, think…) | **NEEDS MAPPING** | Rigify generic-snap + limb IK↔FK snap/bake operators present ⇒ poses can be baked to FK actions. Whether named pose actions already exist is an audit `actions` question. |
-| Facial emotion presets | **NEEDS AUDIT → likely NEEDS AUTHORING** | Stock Rigify face (if the metarig included it) gives jaw/brow/eye bones, not emotion shape presets. Audit lists facial bones + any shape keys; presets then map to bones or authored shapes. |
-| Accurate lip-sync | **NEEDS AUDIT → NEEDS MAPPING or AUTHORING** | Decision fork in Architecture below: ARKit/Oculus viseme shape keys present ⇒ direct mapping; bone-only face ⇒ author canonical viseme poses and bake to shape keys. |
-| Real-time web export (.glb) | **NEEDS MAPPING** | 279 MB blend implies sculpt-res meshes/textures; glTF path needs Principled conversion check (`gltf_risk_materials`), decimation tiers, bone rename mapping (`export_jinx_glb.py`), morph validation. |
-| Headless Blender render (.mp4) | **READY (fallback)** | If web export stalls, the same rig can render talking clips in Blender — but that's not an interactive avatar; treat as fallback only. |
+| Conversational idle (breathing, weight shift, nods, auto-blink) | **READY via mapping** | Complete FK DEF body + engine's procedural idle/blink/saccades. No idle clip in blend, none needed. |
+| Pose library (wave, point, explain, crossed arms, think…) | **NEEDS AUTHORING** | Zero body actions in blend (only `xpShape_Punch`/`Two_Fingers` hand shapes). Poses are authored in Blender (Rigify snap/IK-FK bake) then exported as FK joint presets; engine gesture layer already consumes named joint presets. |
+| Facial emotion presets (neutral/happy/smirk/curious/surprised/serious/angry/sad) | **NEEDS AUTHORING (scripted v1 ready)** | Full facial bone rig, zero emotion shapes. `bake_face_presets.py` authors 7 emotion presets on control bones and bakes to shape keys; offsets are first-pass and calibrated against its contact renders. |
+| Accurate lip-sync | **NEEDS AUTHORING (scripted v1 ready)** | Bone-only face ⇒ viseme-bake branch: script bakes `jawOpen` + 14 Oculus-style visemes (+required `eyeBlinkL/R`, `mouthSmileL`, `mouthFunnel`, `mouthPucker`, `mouthRollLower`, `browInnerUp`) to shape keys on all moving head-region meshes (incl. teeth/tongue, so the jaw doesn't detach). Phoneme→viseme timing stays in `lipsync.ts`. |
+| Real-time web export (.glb) | **NEEDS MAPPING (done) + bake** | 36,798 tris / 14 meshes / 281 DEF joints (XP armature only). `bone-mapping.json` filled and validated (62 sources, all deform). Remaining gates: DEF-flatten (implemented), texture packing (probe), face bake (scripted). |
+| Headless Blender render (.mp4) | **READY (fallback)** | Unchanged. |
 
-Effort estimates (engineer + Blender artist time, after audit):
-mapping-only path (shape keys exist, counts sane) **2–4 days**;
-bone-only face needing viseme bake + 8 emotion presets **1–2 weeks**;
-if retopology/re-bake is forced by >500k tris or Cycles-only shaders,
-**2–4 weeks**. The web engine side (bone/morph rename adapter, tier
-loading) is the smaller half in all paths.
+Effort from here (focused days): probe + first export/inspect **0.5–1d**;
+viseme/emotion bake calibration from contact renders **2–5d** (the main
+unknown — blind offsets converging usually takes 2–3 render rounds);
+pose library authoring **2–4d**; GLB integration behind a flag + parity
+checks **1–2d**. Realistic total to conversational parity: **~1–2 weeks**.
+The upside vs. the old rig: a considerably better face rig and a third of
+the triangles.
 
 ## Architecture (when the audit lands)
 
@@ -103,6 +130,10 @@ another. The XP rig feeds it as a new GLB tier set, not a new engine:
    head/brow emphasis peaks reuse the conversation layer.
 
 ### Lip-sync: two honest branches
+
+**Audit outcome: the bone-to-viseme bake branch applies** (0 ARKit/viseme
+shape keys; complete facial bone rig). Implemented as
+`bake_face_presets.py` — see Build plan step 3.
 
 - **Direct shape-key path** (audit finds ARKit/Oculus shapes): map phoneme
   timelines (Rhubarb/Whisper+MFA) onto shape-key weights 1:1, jaw coupled
@@ -135,24 +166,51 @@ the existing protocol-v1/session events (no ad-hoc `bpy` calls at runtime):
 `lip_sync_visemes` → speech segment viseme timeline (engine smooths and
 couples jaw); `duration_sec` → beat length for hold/return blending.
 
-## Build plan (gated — don't skip steps)
+## Build plan (gated — audit done, steps renumbered)
 
-1. **Audit** the copy (commands above); replace provisional
-   `audit-report.json`; fill the scoreboard verdicts.
-2. **Decide branch** (direct shape keys vs viseme bake) from audit summary
-   (`any_arkit_matches` / `any_viseme_matches` / facial bones).
-3. **Fill `bone-mapping.json`** from the template using audit bone/shape-key
-   names (canonical → XP source). No renaming in the original .blend.
-4. **Export** with `export_jinx_glb.py` on the copy; confirm zero missing
-   canonical bones/morphs (or author the bake from step 2 and re-export).
-5. **Tiers in Blender** (on copies): Decimate to ≤150k (high) / ≤60k
-   (medium) / ≤25k (low) tris, check tri counts from the audit baseline;
-   convert any Cycles-only shading to Principled (audit lists them).
-6. **Integrate behind a flag**: point Stage3D's model tier at the XP GLBs
-   only after a load test passes `AvatarRig` validation in-browser; keep
-   current `jinx-*.glb` as instant fallback. Re-run vitest/typecheck/build.
-7. **Lip-sync parity check**: play a known viseme timeline, screenshot/
-   inspect mouth shapes vs Blender reference poses; tune jaw coupling.
+1. ✅ **Audit** — done 2026-12-30 (`audit-report.json`, `ok`). Branch decided:
+   **bone-to-viseme bake** (0 ARKit/viseme shape keys; full facial bone rig).
+2. **Probe** (2 min, optional but recommended before baking):
+   `blender --background <COPY>.blend --python ../jinx-rig-audit/probe_rig_details.py -- --out probe-report.json`
+   — confirms spine-segment heights, facing axis, texture packing, and what
+   the `xpShape_*` actions animate. Push `probe-report.json` back if any
+   value looks off (esp. `images_packed_count` and `def_spine_chain`).
+3. **Bake the face** (creates `<COPY>_BAKED.blend` + `bake-report.json` +
+   optional contact renders; input blend never overwritten):
+   ```bash
+   blender --background XP_Jinx_Rig_COPY.blend \
+       --python ../jinx-rig-audit/bake_face_presets.py -- \
+       --render-dir face-renders --bake-actions
+   ```
+   Inspect `face-renders/*.png`; adjust the `PRESETS` table in the script
+   and re-run until mouth/brow shapes read correctly. (v1 is a first pass —
+   lips/brows are blind-authored offsets by design; the renders are the
+   calibration loop.) Note the bake zeroes the pre-existing `Key 1` keys —
+   check the neutral render against the GUI rest pose.
+4. **Export** from the BAKED copy (flatten + rename + mesh filtering are
+   built into the exporter; it must report **zero** missing canonical
+   bones/morphs):
+   ```bash
+   blender --background XP_Jinx_Rig_COPY_BAKED.blend \
+       --python ../jinx-rig-audit/export_jinx_glb.py -- \
+       --mapping ../jinx-rig-audit/bone-mapping.json --out jinx-xp-full.glb
+   ```
+   Sanity-open the GLB in a viewer (or Blender-import it): rest pose intact,
+   face mesh named `face` with morphs, braids hanging, ~37k tris.
+   (For a quick *body-only* inspection you can export the unbaked copy the
+   same way — it will warn about missing morphs, which is expected pre-bake.)
+5. **Tiers (optional now):** 36,798 tris already fits a single web tier;
+   texture memory (2048² sets) will dominate GLB size. Decimate/resize only
+   if the load test on low-end hardware demands it.
+6. **Integrate behind a flag**: serve `jinx-xp-full.glb` as a new tier and
+   load-test against `AvatarRig` validation in-browser; current `jinx-*.glb`
+   stays the instant fallback. Re-run vitest/typecheck/build.
+7. **Lip-sync parity check**: play a known viseme timeline, compare mouth
+   shapes against the Blender contact renders; tune presets/jaw coupling.
+8. **Pose library**: author wave/point/explain/think/… as FK poses in
+   Blender (Rigify snap + IK/FK bake), export joint presets for the engine's
+   gesture layer. The blend's Punch/Two_Fingers hand shapes (baked as
+   `act_*` keys via `--bake-actions`) are a starting point for hand poses.
 
 Safety rules: work only on copies of the blend; scripts never save it;
 commit only the audit/export code + resulting GLBs (never the 279 MB

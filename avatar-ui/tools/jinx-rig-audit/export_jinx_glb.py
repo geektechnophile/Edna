@@ -34,6 +34,96 @@ REQUIRED_MORPHS = ["jawOpen", "eyeBlinkL", "eyeBlinkR", "mouthSmileL",
                    "mouthFunnel", "mouthPucker", "mouthRollLower", "browInnerUp"]
 
 
+def flatten_def_hierarchy(bpy, arm) -> None:
+    """Reparent DEF bones that have no DEF ancestor onto their DEF counterpart.
+
+    Why: Rigify parents face/arm/leg DEF bones under ORG/MCH/FK control chains
+    (e.g. DEF-forehead.L <- ORG-face <- ORG-spine.006 <- spine_fk…), NOT under
+    the DEF spine chain. A deform-only glTF export would leave those joints
+    orphaned at the top level, so rotating the exported `head`/`chest` bones
+    would not carry the face/arms. The standard fix (what Rigify itself does
+    conceptually) is to parent each orphan DEF bone to the DEF version of its
+    nearest ORG ancestor (ORG-spine.006 -> DEF-spine.006, ORG-shoulder.L ->
+    DEF-shoulder.L, ORG-spine -> DEF-spine…). Rest positions are preserved via
+    EditBone.matrix and verified afterwards; any drift > 1 mm aborts loudly.
+    Runs in-memory on the loaded COPY only — nothing is saved back.
+    """
+    def is_descendant(child_name: str, ancestor_name: str, parent_of: dict) -> bool:
+        cur = parent_of.get(child_name)
+        seen = set()
+        while cur and cur not in seen:
+            if cur == ancestor_name:
+                return True
+            seen.add(cur)
+            cur = parent_of.get(cur)
+        return False
+
+    for o in bpy.data.objects:
+        try:
+            o.select_set(False)
+        except Exception:
+            pass
+    arm.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        ebones = arm.data.edit_bones
+        deform = {b.name for b in arm.data.bones if b.use_deform}
+        parent_of = {b.name: (b.parent.name if b.parent else None) for b in ebones}
+        rest_heads = {b.name: b.head.copy() for b in ebones}
+        moved = []
+        for eb in list(ebones):
+            if eb.name not in deform:
+                continue
+            # Already has a DEF ancestor (by bone parenting)? Nothing to do.
+            anc, seen, has_def_ancestor = eb.parent, set(), False
+            while anc and anc.name not in seen:
+                seen.add(anc.name)
+                if anc.name in deform:
+                    has_def_ancestor = True
+                    break
+                anc = anc.parent
+            if has_def_ancestor:
+                continue
+            # Find nearest ORG ancestor with a DEF counterpart.
+            anc, seen, target = eb.parent, set(), None
+            while anc and anc.name not in seen:
+                seen.add(anc.name)
+                cand = "DEF-" + (anc.name[4:] if anc.name.startswith("ORG-") else anc.name)
+                if (cand in deform and cand != eb.name
+                        and not is_descendant(cand, eb.name, parent_of)):
+                    target = cand
+                    break
+                anc = anc.parent
+            if not target:
+                print(f"[export] flatten: WARNING no DEF counterpart found for {eb.name} — left as-is")
+                continue
+            mw = eb.matrix.copy()
+            eb.parent = ebones[target]
+            eb.matrix = mw  # restores armature-space placement under the new parent
+            parent_of[eb.name] = target
+            moved.append((eb.name, target))
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+    # Verify rest pose survived the reparenting (heads must not move).
+    worst, worst_name = 0.0, None
+    for name, old_head in rest_heads.items():
+        new_head = arm.data.bones[name].head_local
+        d = (new_head - old_head).length
+        if d > worst:
+            worst, worst_name = d, name
+    print(f"[export] flatten: reparented {len(moved)} DEF bones onto DEF counterparts; "
+          f"max rest-head drift {worst * 1000:.2f} mm ({worst_name})")
+    if worst > 0.001:
+        print("[export] ERROR: flatten moved rest positions — export would be corrupt. "
+              "Re-run with --no-flatten-def to inspect the unflattened hierarchy instead.")
+        raise SystemExit(3)
+    for src, dst in moved[:12]:
+        print(f"[export]   {src} -> parent {dst}")
+    if len(moved) > 12:
+        print(f"[export]   …and {len(moved) - 12} more")
+
+
 def rename_two_phase(rename: dict[str, str], apply_name, exists, label: str) -> list[str]:
     """Rename via temp names so swaps (L<->R mistakes) can't collide."""
     missing = []
@@ -56,6 +146,8 @@ def main() -> int:
     ap.add_argument("blend", nargs="?", default=None, help="path to a COPY of the .blend (pip-bpy mode)")
     ap.add_argument("--mapping", required=True, help="bone-mapping.json (canonical -> XP source name)")
     ap.add_argument("--out", default="jinx-xp-full.glb")
+    ap.add_argument("--flatten-def", action=argparse.BooleanOptionalAction, default=True,
+                    help="reparent orphan DEF bones onto DEF counterparts before export (default on)")
     # Blender binary mode: only parse args after `--` (see audit_blender_rig.py).
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     args = ap.parse_args(argv)
@@ -76,8 +168,18 @@ def main() -> int:
     if not armatures:
         print("error: no armature in blend — nothing to export", file=sys.stderr)
         return 1
-    arm = armatures[0]
+    # The blend ships TWO armatures: the generated XP_Jinx_Rig and the leftover
+    # Rigify `metarig` template (174 deform bones). Always export XP_Jinx_Rig
+    # by name; fall back to the first armature only if it is absent.
+    arm = next((o for o in armatures if o.name == "XP_Jinx_Rig"), armatures[0])
     print(f"[export] armature: {arm.name} ({len(arm.data.bones)} bones)")
+    if len(armatures) > 1:
+        print(f"[export] NOTE {len(armatures)} armatures present "
+              f"({[o.name for o in armatures]}); exporting {arm.name} only — "
+              "the rest (e.g. the Rigify metarig) are excluded from selection.")
+
+    if args.flatten_def:
+        flatten_def_hierarchy(bpy, arm)
 
     rename_two_phase(
         mapping.get("bones", {}),
@@ -100,8 +202,12 @@ def main() -> int:
         )
 
     missing_bones = [b for b in REQUIRED_BONES if b not in arm.data.bones]
-    face = next((o for o in bpy.data.objects if o.type == "MESH" and o.data.shape_keys
-                 and "jawOpen" in o.data.shape_keys.key_blocks), None)
+    # AvatarRig.ts reads required morphs from the mesh object named 'face'
+    # (the Head object, renamed above during selection setup — which happens
+    # after this check, hence the jawOpen fallback for the warning text).
+    face = (next((o for o in bpy.data.objects if o.name == "face" and o.data.shape_keys), None)
+            or next((o for o in bpy.data.objects if o.type == "MESH" and o.data.shape_keys
+                     and "jawOpen" in o.data.shape_keys.key_blocks), None))
     morph_names = set(face.data.shape_keys.key_blocks.keys()) if face else set()
     missing_morphs = [m for m in REQUIRED_MORPHS if m not in morph_names]
     if missing_bones:
@@ -114,17 +220,69 @@ def main() -> int:
         print("[export] AvatarRig.ts will REJECT this GLB until the mapping/authoring is complete. "
               "Exporting anyway for inspection in a viewer.")
 
-    # Select armature + meshes (skip cameras/lights/empties helpers where possible).
-    bpy.ops.object.select_all(action="DESELECT")
-    selected = 0
+    # --- decide the export set -------------------------------------------
+    # The blend holds ~280 mesh objects: 14 real character meshes plus ~260
+    # Rigify widget shapes (WGT-*), helper circles/cubes and prop shapes.
+    # Export only meshes skinned to / parented under the XP armature with
+    # real geometry; everything else is excluded and logged.
+    export_meshes, skipped_meshes = [], []
     for obj in bpy.data.objects:
-        if obj.type in ("ARMATURE", "MESH"):
+        if obj.type != "MESH":
+            continue
+        reason = None
+        if obj.name.startswith(("WGT-", "Circle", "Cube")):
+            reason = "Rigify widget/helper geometry"
+        elif obj.parent != arm and not any(
+                md.type == "ARMATURE" and getattr(md, "object", None) == arm
+                for md in obj.modifiers):
+            reason = "not parented to / skinned by the XP armature"
+        else:
             try:
-                obj.select_set(True)
-                selected += 1
-            except Exception as exc:  # hidden/excluded objects can't be selected
-                print(f"[export] skipping unselectable {obj.name}: {exc}")
-    bpy.context.view_layer.objects.active = arm
+                obj.data.calc_loop_triangles()
+                if not obj.data.loop_triangles:
+                    reason = "zero triangles"
+            except Exception:
+                reason = "could not count triangles"
+        (skipped_meshes if reason else export_meshes).append((obj, reason))
+    print(f"[export] meshes: exporting {len(export_meshes)}, "
+          f"excluding {len(skipped_meshes)} (widgets/helpers/other armatures)")
+    for obj, reason in skipped_meshes[:8]:
+        print(f"[export]   excluded {obj.name} ({reason})")
+    if len(skipped_meshes) > 8:
+        print(f"[export]   …and {len(skipped_meshes) - 8} more excluded meshes")
+
+    # AvatarRig.ts looks up required morphs on the mesh OBJECT named 'face'.
+    face_obj = bpy.data.objects.get("Head")
+    if face_obj is not None and face_obj in [o for o, _ in export_meshes]:
+        face_obj.name = "face"
+        print("[export] renamed mesh object Head -> face (AvatarRig contract)")
+
+    # Bake-time shape keys must not leak authoring values into the GLB:
+    # every key starts at 0 in the exported file; the runtime drives weights.
+    for obj, _ in export_meshes:
+        sk = obj.data.shape_keys
+        if sk:
+            for kb in sk.key_blocks[1:]:
+                kb.value = 0.0
+
+    # Select armature + export meshes. NOTE: no bpy.ops.object.select_all —
+    # its poll can fail in --background mode; per-object select_set is safe.
+    for obj in bpy.data.objects:
+        try:
+            obj.select_set(False)
+        except Exception:
+            pass
+    selected = 0
+    for obj in [arm] + [o for o, _ in export_meshes]:
+        try:
+            obj.select_set(True)
+            selected += 1
+        except Exception as exc:  # hidden/excluded objects can't be selected
+            print(f"[export] skipping unselectable {obj.name}: {exc}")
+    try:
+        bpy.context.view_layer.objects.active = arm
+    except Exception as exc:
+        print(f"[export] could not set active object (continuing): {exc}")
 
     out_path = Path(args.out).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
