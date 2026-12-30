@@ -79,7 +79,7 @@ const LEGACY_REST_Q: Record<string, [number, number, number, number]> = {
   thigh_L: [0.0000,0.0000,0.0000,1.0000], thigh_R: [0.0000,0.0000,0.0000,1.0000], upperarm_L: [0.0000,0.0000,0.0000,1.0000],
   upperarm_R: [0.0000,0.0000,0.0000,1.0000], wrist_L: [0.0000,0.0000,0.0000,1.0000], wrist_R: [0.0000,0.0000,0.0000,1.0000],
 };
-const LEGACY_HEIGHT = 1.4867; // required-joint Y span of jinx-full.glb at rest (m)
+const LEGACY_HEIGHT = 1.3452; // eye-to-ankle span of jinx-full.glb at rest (m): eyes y=1.4867, ankles y=0.1415
 // Parents-first order of the legacy joints, and each joint's rest LOCAL quaternion
 // (world parent inverse * world), for FK of the engine pose over the legacy hierarchy.
 const LEGACY_ORDER: string[] = (() => {
@@ -126,7 +126,7 @@ export class AvatarRig {
     const missing = REQUIRED_BONES.filter(b => !this.bones.has(b)), mm = REQUIRED_MORPHS.filter(n => face?.morphTargetDictionary?.[n] === undefined);
     if (missing.length || mm.length) throw new Error(`Character file is incomplete: ${[...missing, ...mm].join(', ')}`);
     // Rest frames of THIS model (before any pose): per-bone delta vs legacy rest, plus a
-    // group scale normalising the required-joint height span to the legacy skeleton
+    // group scale normalising the eye-to-ankle height span to the legacy skeleton
     // (engine offsets and camera framing are tuned in legacy metres; a rig authored at
     // a different overall scale would otherwise be mis-framed and mis-proportioned).
     // Legacy tiers measure span == LEGACY_HEIGHT, so their scale stays 1.
@@ -138,11 +138,19 @@ export class AvatarRig {
     for (const n of LEGACY_ORDER) this.legW.set(n, new T.Quaternion().fromArray(LEGACY_REST_Q[n]!));
     const depthOf = (b: T.Bone) => { let d = 0; for (let o: T.Object3D | null = b; o?.parent; o = o.parent) d++; return d; };
     this.driven = [...this.bones.values()].filter(b => this.deltaQ.has(b.name)).sort((a, b) => depthOf(a) - depthOf(b));
-    const spanYs = REQUIRED_BONES.map(n => this.bones.get(n)?.getWorldPosition(V()).y).filter((y): y is number => y !== undefined);
-    if (spanYs.length) {
-      const span = Math.max(...spanYs) - Math.min(...spanYs), s = span > 0 ? T.MathUtils.clamp(LEGACY_HEIGHT / span, .6, 1.6) : 1;
+    // Span over anatomical landmarks present in both rigs (eye/head top, ankle bottom).
+    // The required-bone min/max is NOT comparable: the legacy root sits at the floor
+    // (y=0) but the XP 'root' (DEF-spine) sits at pelvis height, which alone could
+    // drive the scale to a clamped 0.6 or 1.6. ?noscale bypasses scaling for A/B tests.
+    const landmark = (names: string[]) => names.map(n => [n, this.bones.get(n)?.getWorldPosition(V()).y] as const).filter((e): e is readonly [string, number] => e[1] !== undefined);
+    const tops = landmark(['eye_L', 'eye_R', 'head']), bots = landmark(['ankle_L', 'ankle_R']);
+    if (tops.length && bots.length) {
+      const top = tops.reduce((a, b) => b[1] > a[1] ? b : a), bot = bots.reduce((a, b) => b[1] < a[1] ? b : a);
+      const span = top[1] - bot[1];
+      let noScale = false; try { noScale = new URLSearchParams(location.search).has('noscale'); } catch { /* tests */ }
+      const s = noScale || span <= 0 ? 1 : T.MathUtils.clamp(LEGACY_HEIGHT / span, .6, 1.6);
       this.group.scale.setScalar(s);
-      console.info(`[edna] model height span ${span.toFixed(3)}m (legacy ${LEGACY_HEIGHT}m) — group scale ${s.toFixed(3)}`);
+      console.info(`[edna] model eye-ankle span ${span.toFixed(3)}m (${bot[0]} ${bot[1].toFixed(2)} … ${top[0]} ${top[1].toFixed(2)}; legacy ${LEGACY_HEIGHT}m) — group scale ${s.toFixed(3)}${noScale ? ' (noscale)' : ''}`);
     }
     const headInv = this.restQInv.get('head'); if (headInv) this.headOff.applyQuaternion(headInv);
     this.pelvisRest.copy(this.bones.get('pelvis')!.position); this.group.updateMatrixWorld(true);

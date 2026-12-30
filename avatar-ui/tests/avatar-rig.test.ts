@@ -77,4 +77,9 @@ describe('AvatarRig rest-frame retargeting', () => {
     expect(tall.group.scale.x).toBeLessThan(.99); // span doubled -> scaled down (clamped)
     expect(tall.group.scale.x).toBeGreaterThanOrEqual(.6);
   });
+  it('honours ?noscale (group scale stays 1)', () => {
+    (globalThis as { location?: unknown }).location = { search: '?xp&noscale' };
+    try { expect(makeRig(fakeScene(2).scene).group.scale.x).toBe(1); }
+    finally { delete (globalThis as { location?: unknown }).location; }
+  });
 });
