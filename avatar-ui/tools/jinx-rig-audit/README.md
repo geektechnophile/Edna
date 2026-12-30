@@ -215,6 +215,18 @@ couples jaw); `duration_sec` → beat length for hold/return blending.
 5. **Tiers (optional now):** 36,798 tris already fits a single web tier;
    texture memory (2048² sets) will dominate GLB size. Decimate/resize only
    if the load test on low-end hardware demands it.
+
+   **Body-direction decision (2026-12-30): keep the stylized XP rig as-is.**
+   This is stylized character geometry, not anatomical human geometry (slim
+   waist, short torso, large head ratio). Do NOT fit real-world garment
+   measurements (shoulder width, waist, sleeve circumference…) onto it —
+   they distort unnaturally at shoulders/armpits/waist/sleeves, and the
+   waist "pinch" at rest is inherent bind proportions, not a rig bug to
+   tune away. Runtime keeps only uniform framing scale (`?noscale` off);
+   engine poses run as authored. If physically realistic garment fit ever
+   becomes a requirement, build a parametric realistic base instead (e.g.
+   MPFB2 with Rigify/GameEngine rig) and run it through this same
+   mapping/export/retarget pipeline — don't re-sculpt this mesh.
 6. **Integrate behind a flag** — code done: `?xp` URL param (or
    `VITE_XP_MODEL=1`) swaps all tiers to `models/jinx-xp-full.glb` in
    `AvatarRig.ts`; `Stage3D` falls back to the legacy tier if the file is

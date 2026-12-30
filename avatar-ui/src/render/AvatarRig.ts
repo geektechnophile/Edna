@@ -89,8 +89,8 @@ const LEGACY_LOCAL = new Map<string, T.Quaternion>(LEGACY_ORDER.map(n => {
   const p = LEGACY_PARENT[n]!, w = new T.Quaternion().fromArray(LEGACY_REST_Q[n]!);
   return [n, p && LEGACY_REST_Q[p] ? new T.Quaternion().fromArray(LEGACY_REST_Q[p]!).invert().multiply(w) : w] as const;
 }));
-// Spine-chain joints whose engine bend is damped on the XP rig (see spineF): the engine's
-// bend amplitudes assume the legacy spine segment lengths and pinch the XP waist.
+// Spine-chain joints whose engine bend can be damped via ?spine= (see spineF; off by
+// default — stylized XP proportions are accepted as authored).
 const SPINE_DAMP = new Set(['pelvis', 'spine', 'chest']);
 const STEP = 1 / 120, V = () => new T.Vector3(), Qn = () => new T.Quaternion();
 const UP = new T.Vector3(0, 1, 0);
@@ -157,10 +157,12 @@ export class AvatarRig {
       console.info(`[edna] model eye-ankle span ${span.toFixed(3)}m (${bot[0]} ${bot[1].toFixed(2)} … ${top[0]} ${top[1].toFixed(2)}; legacy ${LEGACY_HEIGHT}m) — group scale ${s.toFixed(3)}${noScale ? ' (noscale)' : ''}`);
     }
     const headInv = this.restQInv.get('head'); if (headInv) this.headOff.applyQuaternion(headInv);
-    // Spine damp: ?spine=<0..1> overrides; XP rigs default to 0.75, legacy tiers stay 1.
+    // Spine damp (opt-in): ?spine=<0..1> blends spine bend toward rest. Default 1
+    // (engine as-is) on every rig: the XP rig's stylized proportions are accepted
+    // as authored — bend pinch at the waist is inherent bind geometry, not a fault.
     let spineParam: number | null = null;
     try { const v = new URLSearchParams(location.search).get('spine'); if (v !== null) spineParam = parseFloat(v); } catch { /* tests */ }
-    this.spineF = spineParam !== null && Number.isFinite(spineParam) ? T.MathUtils.clamp(spineParam, 0, 1) : XP_MODEL ? .75 : 1;
+    this.spineF = spineParam !== null && Number.isFinite(spineParam) ? T.MathUtils.clamp(spineParam, 0, 1) : 1;
     if (this.spineF !== 1) console.info(`[edna] XP spine bend factor ${this.spineF} (?spine=0..1 to override)`);
     this.pelvisRest.copy(this.bones.get('pelvis')!.position); this.group.updateMatrixWorld(true);
     for (const s of ['R', 'L']) {
