@@ -141,6 +141,15 @@ reference sheets) were not imported — the finished models in
 
 ## Troubleshooting
 
+- **Docker: `Bind for 0.0.0.0:8765 failed: port is already allocated`** — a
+  host-side `edna_avatar_server.py` from a non-Docker run still holds
+  8765. Stop it (`sudo fuser -k 8765/tcp`) or remap the server's
+  published port in `docker-compose.yml`.
+- **Docker: nginx `host not found in upstream "server"`** — fixed by
+  resolving `server` per-request via Docker DNS in `nginx.conf`. If you
+  see it on an older image: `docker compose down`, pull/rebuild
+  (`docker compose up --build`), which also recreates any stale
+  container network attachments from a failed first run.
 - **Status stuck on Offline/Connecting** — the Python server isn't
   running, or the Vite proxy can't reach port 8765. Check terminal 1.
 - **"SUPABASE_DB_URL is not set…" spoken by the avatar** — the server
