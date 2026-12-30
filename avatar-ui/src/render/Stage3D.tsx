@@ -12,7 +12,7 @@ interface Props { ctl: AvatarController; hidden: boolean; onProgress(f: number):
 const DOWN: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' };
 export const firstQuality = (): Quality => ((navigator.hardwareConcurrency || 4) <= 4 || matchMedia('(pointer: coarse)').matches ? 'medium' : 'high');
 
-interface TurnState { cur: number; target: number; drag: boolean; lastX: number }
+interface TurnState { cur: number; target: number; drag: boolean; lastAngle: number | null }
 function Scene({ ctl, quality, dropQuality, turn, onProgress, onReady, onError, onStats }: Omit<Props, 'hidden' | 'onLost'> & { quality: Quality; dropQuality(): void; turn: { current: TurnState } }) {
   const { scene, camera, size, gl } = useThree(), rig = useRef<AvatarRig | null>(null), shop = useRef<Workshop | null>(null), look = useRef<{ x: number; y: number; z: number; look: number } | null>(null);
   const perf = useRef({ frames: [] as number[], slow: 0, grace: 4, report: 0, loadMs: 0 });
@@ -48,15 +48,27 @@ function Scene({ ctl, quality, dropQuality, turn, onProgress, onReady, onError, 
 }
 export default function Stage3D(p: Props) {
   const choice = useQuality(p.ctl), [auto, setAuto] = useState<Quality>(firstQuality), quality = choice === 'auto' ? auto : choice;
-  const turn = useRef<TurnState>({ cur: 0, target: 0, drag: false, lastX: 0 });
+  const turn = useRef<TurnState>({ cur: 0, target: 0, drag: false, lastAngle: null });
   const dpr = useMemo(() => Math.min(devicePixelRatio || 1, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1), [quality]);
   return <Canvas flat dpr={dpr} shadows={quality === 'low' ? false : 'percentage'} frameloop={p.hidden ? 'never' : 'always'} camera={{ fov: 24, near: .05, far: 30, position: [0, 1.25, 3] }} gl={{ antialias: true, powerPreference: 'high-performance' }} aria-hidden
     onCreated={({ gl, scene }) => { scene.background = new T.Color(BACKDROP); const el = gl.domElement; el.style.touchAction = 'none'; el.style.cursor = 'grab';
-      // Cursor turntable: moving the pointer across the stage rotates the avatar through
-      // 360° (target yaw from pointer X across the canvas); dragging accumulates yaw freely.
-      el.addEventListener('pointerdown', e => { const t = turn.current; t.drag = true; t.lastX = e.offsetX; el.style.cursor = 'grabbing'; try { el.setPointerCapture(e.pointerId); } catch { /* already released */ } });
-      el.addEventListener('pointermove', e => { const t = turn.current; if (t.drag) { t.target += (e.offsetX - t.lastX) * .01; t.lastX = e.offsetX; } else { const r = el.getBoundingClientRect(); t.target = ((e.clientX - r.left) / Math.max(1, r.width) - .5) * Math.PI * 2; } });
-      const endDrag = () => { turn.current.drag = false; el.style.cursor = 'grab'; };
+      // Cursor turntable: the avatar follows the pointer's angle around the stage centre,
+      // so orbiting the cursor in a full circle rotates the avatar 360° (either direction,
+      // hover or drag). Screen-space angle increases clockwise; three.js yaw positive is
+      // counter-clockwise from above, hence the sign flip. Deadzone near centre (angle
+      // is unstable there) re-anchors instead of accumulating noise.
+      const angleOf = (e: PointerEvent): number | null => {
+        const r = el.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+        return Math.hypot(dx, dy) < 48 ? null : Math.atan2(dy, dx);
+      };
+      el.addEventListener('pointerdown', e => { const t = turn.current; t.drag = true; t.lastAngle = angleOf(e); el.style.cursor = 'grabbing'; try { el.setPointerCapture(e.pointerId); } catch { /* already released */ } });
+      el.addEventListener('pointermove', e => {
+        const t = turn.current, a = angleOf(e);
+        if (a === null) { t.lastAngle = null; return; }
+        if (t.lastAngle !== null) { const d = ((a - t.lastAngle + Math.PI * 3) % (Math.PI * 2)) - Math.PI; t.target -= d; }
+        t.lastAngle = a;
+      });
+      const endDrag = () => { turn.current.drag = false; turn.current.lastAngle = null; el.style.cursor = 'grab'; };
       el.addEventListener('pointerup', endDrag); el.addEventListener('pointercancel', endDrag);
       el.addEventListener('webglcontextlost', e => { e.preventDefault(); p.onLost(); }); }}>
     <Scene {...p} quality={quality} turn={turn} dropQuality={() => setAuto(q => DOWN[q])} />
