@@ -90,15 +90,55 @@ def parse_args(argv):
     return p.parse_args(argv)
 
 
+def accumulate_deltas(basis_flat, deltas):
+    """basis + sum(weight * delta) over flat xyz lists. Pure/testable."""
+    out = list(basis_flat)
+    for delta, weight in deltas:
+        if weight == 0.0:
+            continue
+        for i, dv in enumerate(delta):
+            out[i] += weight * dv
+    return out
+
+
 def bake_shape_keys(obj, bpy):
-    if not (obj.data and getattr(obj.data, "shape_keys", None)):
+    """Bake all shape keys into Basis manually.
+
+    NOTE: bpy.ops.object.shape_key_apply_all does not exist in Blender 4.2 —
+    accumulate each (unmuted) key's weighted delta over its relative_to
+    shape into the Basis coordinates instead, then clear the shape keys.
+    MPFB/MakeHuman keys are relative to Basis, so this is exact.
+    """
+    me = obj.data
+    if not (me and getattr(me, "shape_keys", None)):
         return
+    keys = me.shape_keys
+    basis = keys.key_blocks[0]
+    n = len(basis.data)
+    basis_flat = [0.0] * (3 * n)
+    basis.data.foreach_get("co", basis_flat)
+    deltas = []
+    for kb in keys.key_blocks[1:]:
+        if kb.mute:
+            continue
+        rel = kb.relative_to or basis
+        rel_flat = [0.0] * (3 * n)
+        rel.data.foreach_get("co", rel_flat)
+        kb_flat = [0.0] * (3 * n)
+        kb.data.foreach_get("co", kb_flat)
+        deltas.append(([c - r for c, r in zip(kb_flat, rel_flat)], float(kb.value)))
+    basis.data.foreach_set("co", accumulate_deltas(basis_flat, deltas))
+    basis.data.update()
     bpy.context.view_layer.objects.active = obj
     for o in bpy.context.selected_objects:
         o.select_set(False)
     obj.select_set(True)
-    bpy.ops.object.shape_key_apply_all()
-    print(f"[mpfb-base] baked shape keys on {obj.name!r}")
+    try:
+        bpy.ops.object.shape_key_clear()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[mpfb-base] WARNING could not clear shape keys after bake: {exc} "
+              "(Basis is baked; leftover keys sit at zero delta)")
+    print(f"[mpfb-base] baked {len(deltas)} shape keys on {obj.name!r}")
 
 
 def apply_transforms(obj, bpy):
