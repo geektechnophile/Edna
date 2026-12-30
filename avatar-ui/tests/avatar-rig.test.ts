@@ -158,3 +158,15 @@ describe('pelvis world-height correction', () => {
     expect(Math.abs(y - .8592)).toBeLessThan(.01);
   });
 });
+
+describe('gait leg-ratio transfer', () => {
+  it('measures scaled leg length vs legacy (fixture: +4.4% at unit scale)', () => {
+    const rig = makeRig(fakeScene(1).scene); // leg 0.73 pre-scale, group scale ~1.051
+    expect(rig.legRatio).toBeGreaterThan(1.02);
+    expect(rig.legRatio).toBeLessThan(1.07);
+  });
+  it('reflects clamped group scale on the doubled fixture', () => {
+    const rig = makeRig(fakeScene(2).scene);
+    expect(rig.legRatio).toBeGreaterThan(1.15);
+  });
+});

@@ -78,6 +78,7 @@ const LEGACY_REST_Q: Record<string, [number, number, number, number]> = {
 };
 const LEGACY_HEIGHT = 1.3452; // eye-to-ankle span of jinx-full.glb at rest (m): eyes y=1.4867, ankles y=0.1415
 const LEGACY_PELVIS_Y = .9092; // legacy pelvis world height at rest (m); engine pelvis offsets are relative to this
+const LEGACY_LEG = .7345; // legacy thigh->ankle length at rest (m): 0.4139 + 0.3207 from jinx-full.glb joints
 // Parents-first order of the legacy joints, and each joint's rest LOCAL quaternion
 // (world parent inverse * world), for FK of the engine pose over the legacy hierarchy.
 const LEGACY_ORDER: string[] = (() => {
@@ -117,6 +118,9 @@ export class AvatarRig {
   surface: ((x: number, z: number) => number) | null = null; frontEdge = -.16;
   /** Turntable yaw (radians) premultiplied over the engine root rotation; driven by the cursor in Stage3D. */
   turn = 0;
+  /** This model's scaled leg length relative to legacy (1 on legacy tiers). Stage3D scales
+   *  the walk floorSpeed by it so stride/floor stay in sync on the XP rig's proportions. */
+  legRatio = 1;
   private constructor(readonly scene: T.Object3D) {
     this.group.add(scene);
     scene.traverse(o => {
@@ -157,6 +161,9 @@ export class AvatarRig {
       const s = noScale || span <= 0 ? 1 : T.MathUtils.clamp(LEGACY_HEIGHT / span, .6, 1.6);
       this.groupScale = s;
       this.pelvisY0 = this.bones.get('pelvis')?.getWorldPosition(V()).y ?? LEGACY_PELVIS_Y; // pre-scale world height (group scale still 1 here)
+      const legOf = (sd: string) => { const a = this.bones.get(`thigh_${sd}`)?.getWorldPosition(V()), b = this.bones.get(`shin_${sd}`)?.getWorldPosition(V()), c = this.bones.get(`ankle_${sd}`)?.getWorldPosition(V()); return a && b && c ? a.distanceTo(b) + b.distanceTo(c) : null; };
+      const legs = [legOf('L'), legOf('R')].filter((v): v is number => v !== null);
+      if (legs.length) this.legRatio = (legs.reduce((x, y) => x + y, 0) / legs.length) * s / LEGACY_LEG;
       this.group.scale.setScalar(s);
       console.info(`[edna] model eye-ankle span ${span.toFixed(3)}m (${bot[0]} ${bot[1].toFixed(2)} … ${top[0]} ${top[1].toFixed(2)}; legacy ${LEGACY_HEIGHT}m) — group scale ${s.toFixed(3)}${noScale ? ' (noscale)' : ''}`);
     }

@@ -36,7 +36,7 @@ function Scene({ ctl, quality, dropQuality, turn, onProgress, onReady, onError, 
     const dt = Math.min(dtRaw, .25), s = ctl.getView().settings, cam = camera as T.PerspectiveCamera; const pose = ctl.update(dt, cam.position.toArray() as [number, number, number]);
     const tn = turn.current;
     if (tn.drag) tn.cur = tn.target; else { const d = ((tn.target - tn.cur + Math.PI * 3) % (Math.PI * 2)) - Math.PI; tn.cur += d * Math.min(1, dt * 8); }
-    const r = rig.current; if (r) { r.turn = tn.cur; r.apply(pose); r.surface = pose.lounge > .9 ? (x, z) => loungeTop(x, z, pose.dent) : null; r.physics(dt, s.motion !== 'reduced' || true); } shop.current?.update(pose, dt);
+    const r = rig.current; if (r) { r.turn = tn.cur; r.apply(pose); r.surface = pose.lounge > .9 ? (x, z) => loungeTop(x, z, pose.dent) : null; r.physics(dt, s.motion !== 'reduced' || true); } if (r && r.legRatio !== 1) pose.floorSpeed *= r.legRatio; shop.current?.update(pose, dt);
     const p = ctl.engine.posture, small = size.height < 250, shot: Shot = p === 'sleeping' || (ctl.engine.target === 'sleeping' && p === 'sitting') ? 'lying' : s.framing !== 'auto' ? s.framing : small ? 'face' : p === 'standing' && ctl.engine.target === 'standing' ? 'half' : 'full';
     const c = cameraFor(shot, size.width / size.height), l = look.current; if (!l || !s.cameraMoves) look.current = c; else { l.x = damp(l.x, c.x, .5, dt); l.y = damp(l.y, c.y, .5, dt); l.z = damp(l.z, c.z, .5, dt); l.look = damp(l.look, c.look, .5, dt); }
     const v = look.current!; cam.position.set(v.x, v.y, v.z); cam.lookAt(v.x, v.look, 0);
