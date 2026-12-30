@@ -24,6 +24,8 @@ services:
     # direct debugging, uncomment:
     # ports:
     #   - "127.0.0.1:8765:8765"
+    volumes:
+      - hf-cache:/root/.cache/huggingface   # CLIP/BGE model downloads survive rebuilds
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 2).close()"]
       interval: 10s
@@ -39,3 +41,6 @@ services:
         condition: service_healthy
     ports:
       - "${AVATAR_UI_PORT:-8090}:80"   # 8090 (not 8080): 8080 is very often taken by other dev servers/containers
+
+volumes:
+  hf-cache:

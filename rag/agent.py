@@ -138,15 +138,13 @@ def ollama_chat(question: str, context: str):
         return json.loads(resp.read())["message"]["content"]
 
 
-def answer_question(question: str, lang: str = None, k: int = TOP_K_DEFAULT) -> dict:
-    """Full RAG turn: retrieve corpus context, answer via Ollama.
+def retrieve_rows(question: str, lang: str = None, k: int = TOP_K_DEFAULT):
+    """Corpus retrieval only: embed + vector search, with cross-language
+    widening and trigram fallback (same policy as the CLI).
 
-    Shared by the CLI below and the avatar server
-    (avatar-ui/server/edna_avatar_server.py). Returns
-    {"answer", "lang", "sources" (URLs found in context),
-    "retrieved" [(slug, heading, similarity), ...]}.
-    Raises RuntimeError with an actionable message when the corpus
-    database or the model backend is unavailable.
+    Returns (rows, lang). Raises RuntimeError when SUPABASE_DB_URL is
+    unset. Shared by answer_question() and the avatar server's image
+    analysis, which adds OCR/CLIP context around these rows.
     """
     url = os.environ.get("SUPABASE_DB_URL")
     if not url:
@@ -171,7 +169,20 @@ def answer_question(question: str, lang: str = None, k: int = TOP_K_DEFAULT) -> 
                 kw = trgm_fallback(cur, lang, question, k)
                 if kw:
                     rows = kw
+    return rows, lang
 
+
+def answer_question(question: str, lang: str = None, k: int = TOP_K_DEFAULT) -> dict:
+    """Full RAG turn: retrieve corpus context, answer via Ollama.
+
+    Shared by the CLI below and the avatar server
+    (avatar-ui/server/edna_avatar_server.py). Returns
+    {"answer", "lang", "sources" (URLs found in context),
+    "retrieved" [(slug, heading, similarity), ...]}.
+    Raises RuntimeError with an actionable message when the corpus
+    database or the model backend is unavailable.
+    """
+    rows, lang = retrieve_rows(question, lang, k)
     if not rows:
         raise RuntimeError("no corpus chunks found - run chunker.py -> "
                            "embedder.py -> load_chunks.py first")

@@ -9,6 +9,10 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+# Tesseract binary for OCR of uploaded images (ingestion/visuals.run_ocr).
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr \
+ && rm -rf /var/lib/apt/lists/*
+
 # CPU-only torch first: the default PyPI torch wheel bundles CUDA
 # libraries and is several GB larger. Override when CPU wheels are not
 # acceptable: --build-arg PYTORCH_INDEX_URL=https://pypi.org/simple
@@ -20,6 +24,8 @@ RUN pip install --index-url ${PYTORCH_INDEX_URL} torch \
 
 COPY rag/ ./rag/
 COPY avatar-ui/server/ ./avatar-ui/server/
+# Image-upload analysis reuses the ingestion visual layer (OCR + CLIP):
+COPY ingestion/visuals.py ingestion/geometry.py ingestion/geometry_dxf.py ./ingestion/
 
 EXPOSE 8765
 HEALTHCHECK --interval=10s --timeout=5s --retries=6 \

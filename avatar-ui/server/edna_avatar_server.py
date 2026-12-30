@@ -3,38 +3,58 @@
 
 Speaks the v1 contract in avatar-ui/docs/BACKEND_CONTRACT.md
 (in: hello / userText / userSpeechStart / userSpeechEnd / cancel /
-playback / clearData — out: session / conversation / transcript /
-speech / replyEnd / error) and answers through the Edna RAG agent
-(rag/agent.py: BGE-M3 retrieval over Supabase pgvector + Ollama,
-doc-09 enterprise-fashion-architect persona).
+playback / clearData / userImage — out: session / conversation /
+transcript / speech / replyEnd / error) and answers through the Edna
+RAG agent (rag/agent.py: BGE-M3 retrieval over Supabase pgvector +
+Ollama, doc-09 enterprise-fashion-architect persona).
 
     pip install -r avatar-ui/server/requirements.txt
     SUPABASE_DB_URL=... python avatar-ui/server/edna_avatar_server.py
     # UI (separate terminal): cd avatar-ui && npm install && npm run dev
-    # The Vite dev server proxies /avatar-ws to this process (port 8765).
+    # The Vite dev server proxies /avatar-ws here (port 8765) and
+    # /audio to the tiny static server below (port 8766); in Docker,
+    # nginx does both (see avatar-ui/nginx.conf).
 
-Speech input is transcribed in the browser (src/platform/WebSpeech.ts)
-and arrives here as userText. Speech segments carry audioUrl=null for
-now (captions + mime); set a Piper TTS voice later without changing
-the UI — see avatar-ui/README.md.
+Voice output: each reply sentence is synthesised with Edge neural TTS
+(en-IN-Neerja / te-IN-ShrutiPrabhu by default; EDNA_TTS=off disables,
+EDNA_TTS_VOICE_EN/TE override) and served from the audio port with
+real word timings. Any TTS failure degrades that sentence to
+captions-only (audioUrl=null) — text answers never break. Note Edge
+TTS sends the reply text to Microsoft's speech service.
+
+Image uploads (userImage): the image is OCR'd (Tesseract via
+ingestion/visuals.run_ocr), embedded with CLIP and matched against
+garment_knowledge_visual_assets, combined with normal corpus text
+retrieval, and answered by the same Ollama persona. Uploads are
+analysed ephemerally — not stored.
 """
 import argparse
 import asyncio
+import base64
 import json
 import os
 import re
 import sys
+import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "rag"))
+sys.path.insert(0, str(ROOT / "ingestion"))  # visuals.py for OCR/CLIP on uploads
 
 PROTOCOL_VERSION = 1
 WORDS_PER_SECOND = 2.6            # ~156 wpm spoken estimate for timings
 DEFAULT_MAX_SPEECH_CHARS = 1400   # spoken cap; the full text stays in chat
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+IMAGE_MIMES = ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif")
 FALLBACK_UNHEARD = ("I didn't catch any speech there. You can type your "
                     "question below, or hold the microphone button and speak.")
+AUDIO_DIR = Path(os.environ.get("EDNA_AUDIO_DIR",
+                                str(Path(tempfile.gettempdir()) / "edna-tts")))
+AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def clean_for_speech(text: str) -> str:
@@ -58,6 +78,23 @@ def split_sentences(text: str) -> list:
     return [s for s in (clean_for_speech(p.replace("<•>", ". ")) for p in parts) if s]
 
 
+def segment_for_sentence(text: str, reply_id: str, index: int) -> dict:
+    words = text.split()
+    duration = max(0.9, len(words) / WORDS_PER_SECOND)
+    timing, t = [], 0.0
+    total_chars = max(1, sum(len(w) + 1 for w in words))
+    for w in words:
+        span = duration * (len(w) + 1) / total_chars
+        timing.append([w, round(t, 3), round(t + span, 3)])
+        t += span
+    seg = {"replyId": reply_id, "index": index, "text": text, "audioUrl": None,
+           "duration": round(duration, 3), "visemes": [], "words": timing,
+           "emotion": "neutral", "intensity": 0.4}
+    if index == 0:
+        seg["gesture"] = {"name": "explain", "word": 0}
+    return seg
+
+
 def build_segments(answer: str, reply_id: str,
                    max_chars: int = DEFAULT_MAX_SPEECH_CHARS) -> list:
     """One protocol `speech` payload per sentence, with estimated timings."""
@@ -72,29 +109,7 @@ def build_segments(answer: str, reply_id: str,
         kept = [clean_for_speech(answer)[:max_chars] or FALLBACK_UNHEARD]
     if len(kept) < len(sentences):
         kept.append("The full answer with tables is in the chat text above.")
-    segments = []
-    for i, text in enumerate(kept):
-        words = text.split()
-        duration = max(0.9, len(words) / WORDS_PER_SECOND)
-        timing, t = [], 0.0
-        total_chars = max(1, sum(len(w) + 1 for w in words))
-        for w in words:
-            span = duration * (len(w) + 1) / total_chars
-            timing.append([w, round(t, 3), round(t + span, 3)])
-            t += span
-        seg = {"replyId": reply_id, "index": i, "text": text, "audioUrl": None,
-               "duration": round(duration, 3), "visemes": [], "words": timing,
-               "emotion": "neutral", "intensity": 0.4}
-        if i == 0:
-            seg["gesture"] = {"name": "explain", "word": 0}
-        segments.append(seg)
-    return segments
-
-
-def _answer_question(question: str) -> dict:
-    import agent as edna_agent  # rag/agent.py; lazy: keeps server start light
-    return edna_agent.answer_question(
-        question, k=int(os.environ.get("EDNA_RAG_K", "6")))
+    return [segment_for_sentence(s, reply_id, i) for i, s in enumerate(kept)]
 
 
 def _unavailable_text(exc: BaseException) -> str:
@@ -105,6 +120,197 @@ def _unavailable_text(exc: BaseException) -> str:
             "SUPABASE_DB_URL set, the corpus chunks loaded, and Ollama running. "
             "The corpus documents are in the repository meanwhile — please try "
             "again once the backend is connected.")
+
+
+# ── voice output (Edge neural TTS) + tiny static audio server ─────────
+
+def _tts_enabled() -> bool:
+    return os.environ.get("EDNA_TTS", "edge").strip().lower() not in ("", "off", "none", "0")
+
+
+def _voice_for(lang: str) -> str:
+    if lang == "te":
+        return os.environ.get("EDNA_TTS_VOICE_TE", "te-IN-ShrutiPrabhuNeural")
+    return os.environ.get("EDNA_TTS_VOICE_EN", "en-IN-NeerjaNeural")
+
+
+def _prune_audio():
+    try:
+        files = sorted(AUDIO_DIR.glob("*.mp3"), key=lambda p: p.stat().st_mtime)
+        for p in files[:-300]:
+            p.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+async def _synthesize(text: str, lang: str, filename: str):
+    """Edge TTS one sentence -> (filename, duration_s, real word timings).
+
+    Returns None on any failure (caller keeps captions-only segment).
+    """
+    if not _tts_enabled():
+        return None
+    try:
+        import edge_tts
+        path = AUDIO_DIR / filename
+        words, last_end = [], 0.0
+        with open(path, "wb") as f:
+            async for chunk in edge_tts.Communicate(text, _voice_for(lang)).stream():
+                if chunk["type"] == "audio":
+                    f.write(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    off = chunk["offset"] / 10_000_000
+                    end = off + chunk["duration"] / 10_000_000
+                    words.append([chunk["text"], round(off, 3), round(end, 3)])
+                    last_end = max(last_end, end)
+        if not path.is_file() or path.stat().st_size == 0:
+            return None
+        _prune_audio()
+        duration = last_end or max(0.9, len(text.split()) / WORDS_PER_SECOND)
+        return filename, round(duration, 3), words
+    except Exception as e:
+        print(f"[edna-avatar] tts failed ({e!r}) — captions only for this sentence",
+              file=sys.stderr, flush=True)
+        return None
+
+
+class _AudioHandler(BaseHTTPRequestHandler):
+    """Serves generated reply audio under /audio/<file>.mp3 (read-only)."""
+
+    def do_GET(self):
+        name = Path(self.path.split("?")[0]).name
+        path = AUDIO_DIR / name
+        if self.path.split("?")[0].startswith("/audio/") and name.endswith(".mp3") \
+                and path.is_file():
+            data = path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def start_audio_server(host: str, port: int):
+    try:
+        httpd = ThreadingHTTPServer((host, port), _AudioHandler)
+    except OSError as e:
+        print(f"[edna-avatar] audio server on :{port} unavailable ({e!r}) — "
+              "replies will be captions-only", file=sys.stderr, flush=True)
+        return None
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    print(f"[edna-avatar] audio on http://{host}:{port}/audio/", file=sys.stderr, flush=True)
+    return httpd
+
+
+# ── corpus Q&A + image analysis ────────────────────────────────────────
+
+def _answer_question(question: str) -> dict:
+    import agent as edna_agent  # rag/agent.py; lazy: keeps server start light
+    return edna_agent.answer_question(
+        question, k=int(os.environ.get("EDNA_RAG_K", "6")))
+
+
+def decode_image(payload) -> bytes:
+    """Validate/decode a userImage payload -> raw bytes (ValueError if bad)."""
+    if not isinstance(payload, dict):
+        raise ValueError("no image was attached")
+    mime = str(payload.get("mime", "")).lower()
+    if mime not in IMAGE_MIMES:
+        raise ValueError(f"unsupported image type '{mime or 'unknown'}' — "
+                         "please upload a JPG, PNG, WebP or GIF")
+    try:
+        data = base64.b64decode(payload.get("base64", ""))
+    except Exception:
+        raise ValueError("the image data could not be decoded")
+    if not data:
+        raise ValueError("the attached image is empty")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValueError("the image is larger than 8 MB — please use a smaller one")
+    return data
+
+
+def _visual_neighbours(data: bytes, clip_vec: list) -> list:
+    """Nearest corpus visual assets by CLIP cosine (best-effort)."""
+    import psycopg2
+    url = os.environ["SUPABASE_DB_URL"]
+    lit = "[" + ",".join(f"{x:.6f}" for x in clip_vec) + "]"
+    conn = psycopg2.connect(url)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT source_kind, source_filename, ocr_text, caption,
+                          1 - (embedding <=> %s::vector) AS sim
+                     FROM garment_knowledge_visual_assets
+                    WHERE embedding IS NOT NULL
+                    ORDER BY embedding <=> %s::vector
+                    LIMIT 5""", (lit, lit))
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def _analyze_image_sync(data: bytes, question: str):
+    """OCR + CLIP neighbours + corpus retrieval -> (answer, lang).
+
+    Runs in a worker thread (sync DB/model calls). Raises RuntimeError
+    with a user-actionable message when the corpus is unavailable;
+    individual vision steps degrade to whichever succeed.
+    """
+    if not os.environ.get("SUPABASE_DB_URL"):
+        raise RuntimeError("SUPABASE_DB_URL is not set (Supabase -> Settings -> "
+                           "Database -> connection string)")
+    try:
+        import agent as A
+    except Exception as e:
+        raise RuntimeError(f"corpus agent unavailable: {e}")
+    lang = A.detect_lang(question or "")
+    blocks, ocr_text = [], ""
+
+    try:  # OCR (needs tesseract binary / easyocr; skipped gracefully)
+        import visuals as VX
+        ocr = VX.run_ocr(data, VX.VisualOptions())
+        ocr_text = (ocr.get("text") or "").strip()
+        if ocr_text:
+            blocks.append("Text read from the uploaded image (OCR):\n" + ocr_text[:2500])
+    except Exception as e:
+        print(f"[edna-avatar] image OCR unavailable: {e!r}", file=sys.stderr, flush=True)
+
+    try:  # CLIP nearest neighbours in the visual corpus, if indexed
+        import visuals as VX
+        vec = VX.VisionEmbedder().embed(data)
+        if vec:
+            rows = _visual_neighbours(data, vec)
+            if rows:
+                lines = ["Most visually similar corpus images:"]
+                for kind, fname, otext, caption, sim in rows:
+                    desc = (otext or caption or "").strip().replace("\n", " ")[:220]
+                    lines.append(f"- {fname or kind} (similarity {sim:.2f}) {desc}".strip())
+                blocks.append("\n".join(lines))
+    except Exception as e:
+        print(f"[edna-avatar] image CLIP search unavailable: {e!r}",
+              file=sys.stderr, flush=True)
+
+    combined = " ".join(p for p in [(question or "").strip(), ocr_text[:400]] if p) \
+        or "garment image analysis"
+    rows, lang = A.retrieve_rows(combined, lang=lang,
+                                  k=int(os.environ.get("EDNA_RAG_K", "6")))
+    if rows:
+        ctx, _ = A.format_context(rows)
+        blocks.append("Retrieved corpus context:\n" + ctx)
+    if not blocks:
+        raise RuntimeError("no readable text or matching corpus context was "
+                           "found for that image")
+    q = (question or "").strip() or (
+        "Analyse this image: describe what it shows — garment, pattern "
+        "pieces, labels or measurements — and relate it to the corpus guidance.")
+    return A.ollama_chat(q, "\n\n".join(blocks)), lang
 
 
 class Connection:
@@ -128,7 +334,7 @@ class Connection:
         except Exception:
             pass  # socket gone; the read loop will end
 
-    async def _speak(self, text: str, generation: int):
+    async def _speak(self, text: str, generation: int, lang: str = "en"):
         if generation != self.generation:
             return
         self.reply_no += 1
@@ -136,6 +342,20 @@ class Connection:
         for seg in build_segments(text, reply_id):
             if generation != self.generation:   # cancelled mid-reply
                 return
+            try:
+                synth = await asyncio.wait_for(
+                    _synthesize(seg["text"], lang,
+                                f"{reply_id}-{seg['index']}.mp3"), timeout=25)
+            except Exception:
+                synth = None
+            if generation != self.generation:
+                return
+            if synth:
+                name, duration, words = synth
+                seg["audioUrl"] = f"/audio/{name}"
+                seg["duration"] = duration
+                if words:
+                    seg["words"] = words
             await self.send("speech", seg)
             await asyncio.sleep(0.12)
         await self.send("replyEnd", {"replyId": reply_id, "cancelled": False})
@@ -147,12 +367,30 @@ class Connection:
 
     async def _answer(self, question: str, generation: int):
         await self.send("conversation", {"state": "thinking"})
+        lang = "en"
         try:
-            text = (await asyncio.to_thread(_answer_question, question))["answer"]
+            result = await asyncio.to_thread(_answer_question, question)
+            text, lang = result["answer"], result.get("lang", "en")
         except Exception as e:  # corpus/model down: say so, don't die
             print(f"[edna-avatar] answer failed: {e!r}", file=sys.stderr, flush=True)
             text = _unavailable_text(e)
-        await self._speak(text, generation)
+        await self._speak(text, generation, lang)
+
+    async def _answer_image(self, payload, question: str, generation: int):
+        await self.send("conversation", {"state": "thinking"})
+        lang = "te" if re.search(r"[ఀ-౿]", question or "") else "en"
+        try:
+            data = decode_image(payload)
+        except ValueError as e:
+            await self._speak(f"I couldn't read that image: {e}.", generation, lang)
+            return
+        try:
+            text, lang = await asyncio.to_thread(_analyze_image_sync, data, question)
+        except Exception as e:
+            print(f"[edna-avatar] image analysis failed: {e!r}",
+                  file=sys.stderr, flush=True)
+            text = _unavailable_text(e)
+        await self._speak(text, generation, lang)
 
     async def handle(self, raw) -> bool:
         """Returns False when the connection should be closed."""
@@ -174,6 +412,10 @@ class Connection:
             if question:
                 self.generation += 1
                 self._spawn(self._answer(question, self.generation))
+        elif type_ == "userImage":
+            self.generation += 1
+            self._spawn(self._answer_image(
+                cmd.get("image"), str(cmd.get("text", "")), self.generation))
         elif type_ == "userSpeechStart":
             await self.send("conversation", {"state": "listening"})
         elif type_ == "userSpeechEnd":
@@ -207,8 +449,12 @@ def main():
     ap.add_argument("--host", default=os.environ.get("EDNA_AVATAR_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int,
                     default=int(os.environ.get("EDNA_AVATAR_PORT", "8765")))
+    ap.add_argument("--audio-port", type=int,
+                    default=int(os.environ.get("EDNA_AUDIO_PORT", "8766")))
     args = ap.parse_args()
     from websockets.asyncio.server import serve  # lazy: unit tests stay stdlib-only
+
+    start_audio_server(args.host, args.audio_port)
 
     async def runner():
         async with serve(handle_ws, args.host, args.port):

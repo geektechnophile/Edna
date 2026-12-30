@@ -14,7 +14,7 @@ export interface SpeechPlayer {
   time(): number; level(): number; stop(): void; setVolume(v: number): void;
 }
 export interface Storage { get(k: string): string | null; set(k: string, v: string): void; remove(k: string): void }
-export interface Message { id: number; who: 'you' | 'avatar'; text: string; sample?: boolean; stopped?: boolean; replyId?: string }
+export interface Message { id: number; who: 'you' | 'avatar'; text: string; sample?: boolean; stopped?: boolean; replyId?: string; image?: string }
 export interface View {
   link: Link; conversation: Conversation; posture: Posture; emotion: Emotion; messages: Message[];
   caption: SpeechSegment | null; partial: string; notice: { text: string; kind: 'error' | 'info' } | null; brain: string; settings: Settings;
@@ -45,6 +45,12 @@ export class AvatarController {
     const t = text.trim(); if (!t) return; this.quiet = 0;
     if (this.view.link !== 'online') { this.patch({ notice: { kind: 'error', text: 'Not connected to the assistant yet. Your message was not sent.' } }); return; }
     if (this.busy) this.cancel('button'); this.wake(); this.patch({ messages: [...this.view.messages, { id: this.id++, who: 'you', text: t }], notice: null }); this.backend.send({ type: 'userText', text: t }); this.go('thinking');
+  }
+  /** Edna extension: like say(), but with an uploaded image to analyse. */
+  sayImage(text: string, image: { mime: string; base64: string }, thumb?: string) {
+    const t = text.trim() || 'Analyse this image'; this.quiet = 0;
+    if (this.view.link !== 'online') { this.patch({ notice: { kind: 'error', text: 'Not connected to the assistant yet. Your message was not sent.' } }); return; }
+    if (this.busy) this.cancel('button'); this.wake(); this.patch({ messages: [...this.view.messages, { id: this.id++, who: 'you', text: t, ...(thumb ? { image: thumb } : {}) }], notice: null }); this.backend.send({ type: 'userImage', text: t, image }); this.go('thinking');
   }
   speechStart() { this.quiet = 0; if (this.view.conversation === 'speaking' || this.view.conversation === 'thinking') this.cancel('voice'); this.wake(); this.patch({ notice: null, partial: '' }); this.go('listening'); this.backend.send({ type: 'userSpeechStart' }); }
   speechEnd(durationMs: number, audio?: { mime: string; base64: string }) { if (this.view.conversation !== 'listening') return; this.userLevel = null; this.go('thinking'); this.backend.send({ type: 'userSpeechEnd', durationMs, ...(audio ? { audio } : {}) }); }

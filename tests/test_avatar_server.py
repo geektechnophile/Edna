@@ -5,9 +5,13 @@ The WebSocket transport itself needs the `websockets` package and is
 exercised manually; segmentation/timings/fallback text are pure and
 covered here. Run: python3 tests/test_avatar_server.py
 """
+import asyncio
+import base64
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "avatar-ui" / "server"))
@@ -50,6 +54,41 @@ class SegmentationTests(unittest.TestCase):
         self.assertNotIn("secret", text)
         self.assertIn("database url hidden", text)
         self.assertIn("Ollama", text)
+
+
+class ImageAndTtsTests(unittest.TestCase):
+    def test_decode_image_ok_and_rejections(self):
+        raw = b"\xff\xd8\xff\xe0fake-jpeg"
+        payload = {"mime": "image/jpeg",
+                   "base64": base64.b64encode(raw).decode()}
+        self.assertEqual(srv.decode_image(payload), raw)
+        with self.assertRaises(ValueError):
+            srv.decode_image({"mime": "application/pdf", "base64": "AAAA"})
+        with self.assertRaises(ValueError):
+            srv.decode_image({"mime": "image/png", "base64": ""})
+        with self.assertRaises(ValueError):
+            srv.decode_image(None)
+        big = base64.b64encode(b"\0" * (srv.MAX_IMAGE_BYTES + 1)).decode()
+        with self.assertRaises(ValueError):
+            srv.decode_image({"mime": "image/png", "base64": big})
+
+    def test_segment_for_sentence(self):
+        seg = srv.segment_for_sentence("Hello there world", "r3", 2)
+        self.assertEqual(seg["index"], 2)
+        self.assertNotIn("gesture", seg)  # gesture only on index 0
+        ends = [w[2] for w in seg["words"]]
+        self.assertEqual(ends, sorted(ends))
+        self.assertAlmostEqual(ends[-1], seg["duration"], delta=0.01)
+
+    def test_tts_off_returns_none(self):
+        with mock.patch.dict(os.environ, {"EDNA_TTS": "off"}):
+            self.assertIsNone(asyncio.run(srv._synthesize("hello", "en", "x.mp3")))
+
+    def test_analyze_requires_supabase_url(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(RuntimeError) as cm:
+                srv._analyze_image_sync(b"\xff\xd8\xff", "what is this?")
+        self.assertIn("SUPABASE_DB_URL", str(cm.exception))
 
 
 if __name__ == "__main__":

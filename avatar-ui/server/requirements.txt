@@ -4,3 +4,7 @@ websockets>=12
 # Used by rag/agent.py for real corpus answers (same pins as rag/requirements):
 psycopg2-binary>=2.9
 sentence-transformers>=3.0
+# Neural voice output (Edge TTS; set EDNA_TTS=off to disable):
+edge-tts>=7.0
+# OCR of uploaded images (needs the tesseract binary; see Dockerfile):
+pytesseract>=0.3.13

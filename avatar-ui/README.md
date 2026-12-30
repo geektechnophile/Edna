@@ -102,19 +102,49 @@ Edna-side patches to the imported UI (everything else is upstream):
 ## Voice
 
 - **In (you → Edna):** the microphone button measures volume and, in
-  Chrome/Edge, transcribes via the browser `SpeechRecognition` API
-  (then sends the text). Privacy: Chrome sends that audio to Google's
-  speech service. Firefox has no such API — there the button still
-  shows listening, but Edna answers that she heard nothing; type instead.
-  Recognition uses your browser language; the reply language is decided
+  Chrome/Edge, transcribes via the browser `SpeechRecognition` API, then
+  sends the text. The final transcript is awaited properly (Chrome
+  delivers it around recognition end — a synchronous read loses fast
+  push-to-talk utterances), and recognition errors (blocked mic, no
+  network) surface as notices. Privacy: Chrome sends that audio to
+  Google's speech service. Firefox has no such API — there the button
+  still shows listening, but Edna answers that she heard nothing; type
+  instead. Recognition needs a **secure context**: `https://` or
+  `http://localhost` — opening the page via a LAN IP over plain
+  `http://` disables both microphone and recognition. Recognition
+  uses your browser language; the reply language is decided
   server-side from your text (EN/TE auto-detect).
-- **Out (Edna → you):** replies currently arrive as captions with the
-  avatar miming to timing estimates (`audioUrl: null`, empty visemes).
-  The upstream demo's pre-recorded clips in `public/voice/` are only
-  used by the hardcoded demo backend. To give Edna a real voice later,
-  generate per-sentence audio + viseme timings server-side (the upstream
-  [`tools/voice/synthesize.py`](tools/voice/synthesize.py) shows the Piper
-  approach) and return them as `audioUrl`/`visemes` — no UI change needed.
+- **Out (Edna → you):** the server synthesises each reply sentence
+  with Edge neural TTS (en-IN-Neerja / te-IN-ShrutiPrabhu) and returns
+  real word timings for captions; any TTS failure degrades that
+  sentence to captions-only. Knobs (server env): `EDNA_TTS=off`
+  disables voice, `EDNA_TTS_VOICE_EN` / `EDNA_TTS_VOICE_TE` pick other
+  voices. Privacy: Edge TTS sends the reply text to Microsoft's speech
+  service — set `EDNA_TTS=off` if answers must never leave the machine
+  (a local Piper voice is the upgrade path;
+  [`tools/voice/synthesize.py`](tools/voice/synthesize.py) shows the
+  approach). The upstream pre-recorded clips in `public/voice/` are
+  only used by the hardcoded demo backend.
+
+## Image upload
+
+Attach a photo (pattern piece, label, diagram, tech-pack page) with
+the image button in the composer, optionally with a question ("What
+seam allowance is shown?", "Which corpus doc covers this?"). The
+browser downscales it to a 1280px JPEG and sends it over the same
+WebSocket (`userImage`). The server then:
+
+1. OCRs the image (Tesseract, via the ingestion visual layer),
+2. embeds it with CLIP and finds the most similar already-indexed
+   corpus images (`garment_knowledge_visual_assets`),
+3. retrieves ordinary text chunks for your question + the OCR text,
+4. answers with the same persona, all of the above as context.
+
+Uploads are analysed ephemerally (not stored). The first image
+analysis downloads the CLIP model (~600 MB; cached in the `hf-cache`
+Docker volume, or `~/.cache/huggingface` for non-Docker runs). If the
+visual tables/model are unavailable it falls back to OCR + text
+retrieval; if the corpus itself is unreachable she says so.
 
 ## Development
 
@@ -169,8 +199,15 @@ reference sheets) were not imported — the finished models in
 - **Answers time out after ~3 min** — CPU embedding + Ollama generation
   exceeded the budget; pull a smaller Ollama model or raise
   `THINK_LIMIT` in `src/core/controller.ts`.
-- **Microphone button does nothing audible** — voice input needs
-  Chrome/Edge over HTTPS or localhost, plus microphone permission.
+- **Microphone hears nothing / "I didn't catch any speech there"** —
+  voice input needs Chrome/Edge on a secure context (`https://` or
+  `http://localhost`; LAN-IP `http://` pages get no microphone at all),
+  microphone permission, and (for Chrome's recogniser) internet.
+  Firefox has no SpeechRecognition: type, or use Chrome.
+- **Replies are captions-only (no sound)** — the TTS step failed or is
+  disabled: check the server log for `tts failed` (Edge TTS needs
+  outbound internet) and that `EDNA_TTS` isn't `off`. The browser also
+  needs one user gesture (click/keypress) before audio may play.
 
 ## Upstream notes & rights
 

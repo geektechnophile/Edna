@@ -3,9 +3,14 @@
  * The JINX Microphone class only measures volume to show listening and
  * detect pauses; transcription is this recogniser's job. Privacy note:
  * Chrome sends the audio to Google's speech service. Where the API is
- * unavailable (Firefox, non-HTTPS preview hosts without permission),
+ * unavailable (Firefox, non-secure origins such as LAN http:// pages),
  * `supported` is false and the session falls back to ctl.speechEnd(),
  * i.e. the Edna server answers that it heard nothing and suggests typing.
+ *
+ * stop() returns a Promise: Chrome often delivers the final result only
+ * after stop() is called, so callers must await the `onend` event (with
+ * a short timeout) instead of reading the transcript synchronously —
+ * the synchronous read used to lose fast push-to-talk utterances.
  */
 interface RecognitionResultLike { isFinal: boolean; item(index: number): { transcript: string } }
 interface RecognitionEventLike { resultIndex: number; results: ArrayLike<RecognitionResultLike> }
@@ -19,9 +24,13 @@ interface RecognitionLike {
 type RecognitionCtor = new () => RecognitionLike;
 
 export class WebSpeech {
+  /** Recognition error kinds worth surfacing ('not-allowed', 'network', …). */
+  onError: (kind: string) => void = () => {};
   private rec: RecognitionLike | null = null;
   private want = false;
+  private active = false;
   private finalText = '';
+  private stopResolve: (() => void) | null = null;
   get supported(): boolean { return !!this.ctor(); }
   private ctor(): RecognitionCtor | null {
     const w = globalThis as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
@@ -44,20 +53,38 @@ export class WebSpeech {
         }
         if (fin.trim()) this.finalText = fin.trim();
       };
-      r.onerror = () => { /* 'not-allowed' / 'no-speech' / …: finalText stays empty, caller falls back */ };
-      r.onend = () => { if (this.want) { try { r.start(); } catch { /* already started */ } } };
+      r.onerror = e => { this.onError(e.error); };
+      r.onend = () => {
+        this.active = false;
+        const settle = this.stopResolve; this.stopResolve = null;
+        if (settle) settle();
+        else if (this.want) { try { r.start(); this.active = true; } catch { /* already started */ } }
+      };
     }
-    try { this.rec.start(); } catch { /* already started */ }
+    try { this.rec.start(); this.active = true; } catch { /* already started */ }
   }
-  /** Stop and return the final transcript ('' when nothing final was heard). */
-  stop(): string {
+  /** Stop and resolve with the final transcript ('' when nothing final
+   *  was heard). Waits for the recognition `end` event (max ~900ms) so
+   *  a late final result is not lost. */
+  stop(): Promise<string> {
     this.want = false;
-    try { this.rec?.stop(); } catch { /* not running */ }
-    const t = this.finalText; this.finalText = '';
-    return t;
+    if (!this.rec || !this.active) {
+      try { this.rec?.stop(); } catch { /* not running */ }
+      const t = this.finalText; this.finalText = '';
+      return Promise.resolve(t);
+    }
+    const done = new Promise<string>(resolve => {
+      let settled = false;
+      const finish = () => { if (settled) return; settled = true; this.stopResolve = null; const t = this.finalText; this.finalText = ''; resolve(t); };
+      this.stopResolve = finish;
+      setTimeout(finish, 900);
+    });
+    try { this.rec.stop(); } catch { this.stopResolve?.(); }
+    return done;
   }
   abort() {
     this.want = false; this.finalText = '';
     try { this.rec?.abort(); } catch { /* not running */ }
+    this.stopResolve?.(); this.stopResolve = null;
   }
 }

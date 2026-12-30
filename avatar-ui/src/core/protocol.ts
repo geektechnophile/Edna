@@ -35,6 +35,8 @@ export type ServerEvent = ServerEventBody & { v: number; sessionId: string; seq:
 
 export type ClientCommand =
   | { type: 'userText'; text: string }
+  /** Edna extension: an uploaded image to analyse against the corpus. */
+  | { type: 'userImage'; text: string; image: { mime: string; base64: string } }
   | { type: 'userSpeechStart' }
   /** The audio is optional: a backend that captures the microphone itself ignores it. */
   | { type: 'userSpeechEnd'; durationMs: number; audio?: { mime: string; base64: string } }
