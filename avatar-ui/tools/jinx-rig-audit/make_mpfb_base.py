@@ -101,6 +101,26 @@ def accumulate_deltas(basis_flat, deltas):
     return out
 
 
+def resolve_relative(kb, basis, key_blocks):
+    """Relative shape of a key block, across Blender API variants.
+
+    Blender 4.2 Python exposes no 'relative_to' attribute on ShapeKey;
+    other versions property may be a ShapeKey or a name. MPFB/MakeHuman
+    keys are relative to Basis, which is the fallback.
+    """
+    rel = getattr(kb, "relative_to", None)
+    if rel is None:
+        rel = getattr(kb, "relative_key", None)
+    if rel is None:
+        return basis
+    if isinstance(rel, str):
+        for other in key_blocks:
+            if other.name == rel:
+                return other
+        return basis
+    return rel
+
+
 def bake_shape_keys(obj, bpy):
     """Bake all shape keys into Basis manually.
 
@@ -121,7 +141,7 @@ def bake_shape_keys(obj, bpy):
     for kb in keys.key_blocks[1:]:
         if kb.mute:
             continue
-        rel = kb.relative_to or basis
+        rel = resolve_relative(kb, basis, keys.key_blocks)
         rel_flat = [0.0] * (3 * n)
         rel.data.foreach_get("co", rel_flat)
         kb_flat = [0.0] * (3 * n)
