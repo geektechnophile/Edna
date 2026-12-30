@@ -100,56 +100,36 @@ describe('engine preset morphs (legacy canonical set)', () => {
   });
 });
 
-describe('face geometry smoothing (subdivision + Taubin + topo normals)', () => {
-  const gridGeo = (n: number, ridge = false, splitCorner = false) => {
+describe('face soup normal smoothing', () => {
+  it('averages normals across cracked shared corners without moving vertices', () => {
+    const f = fakeScene();
     const geo = new T.BufferGeometry();
-    const P: number[] = [], N: number[] = [], idx: number[] = [];
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const center = ridge && i === 1 && j === 1 && n === 3;
-      P.push(i * .01, j * .01, center ? .01 : 0); N.push(0, 0, 1);
-    }
-    const at = (i: number, j: number) => j * n + i;
-    for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++)
-      idx.push(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
-    if (splitCorner) { // duplicate of corner vert 0, offset 2 mm in z (within weld tol), bent triangle
-      const dup = P.length / 3;
-      P.push(0, 0, .002); N.push(1, 0, 0);
-      idx.push(dup, at(1, 0), at(0, 1));
-    }
+    // Two triangles sharing an edge; duplicate corners offset ~1-1.4 mm (decimation
+    // cracks), second triangle bent away, input normals deliberately inconsistent.
+    const P = [0, 0, 0, .02, 0, 0, .02, .02, 0, .021, 0, .001, .04, .02, -.01, .02, .02, .001];
     geo.setAttribute('position', new T.Float32BufferAttribute(P, 3));
-    geo.setAttribute('normal', new T.Float32BufferAttribute(N, 3));
-    geo.setIndex(idx);
+    geo.setAttribute('normal', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0], 3));
     geo.morphAttributes.position = ['jawOpen', 'eyeBlinkL', 'eyeBlinkR', 'mouthSmileL', 'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'browInnerUp']
-      .map(nm => { const a = new T.Float32BufferAttribute(new Float32Array((P.length / 3) * 3), 3); a.name = nm; return a; });
-    return geo;
-  };
-  it('subdivides the face twice (morphs included), midpoints on edges, planar normals stay smooth', () => {
-    const f = fakeScene(), geo = gridGeo(4, false, true);
-    const tris0 = geo.index!.count / 3;
+      .map(n => { const a = new T.Float32BufferAttribute(new Float32Array(18), 3); a.name = n; return a; });
     f.face.geometry.dispose(); f.face.geometry = geo;
     makeRig(f.scene);
-    expect(geo.index!.count).toBe(tris0 * 48); // two midpoint levels on 'face': tris x16, x3 indices each
-    const pos = geo.attributes.position as T.BufferAttribute;
-    // first level-1 midpoint appended was edge (0,1) -> (0.005,0,0); originals keep indices
-    const mid = new T.Vector3().fromBufferAttribute(pos, 17);
-    expect(mid.x).toBeCloseTo(.005, 3);
-    expect(Math.abs(mid.y)).toBeLessThan(.001);
-    expect(Math.abs(mid.z)).toBeLessThan(.001);
-    // every morph target subdivided to the new vertex count
-    for (const a of geo.morphAttributes.position!) expect(a.count).toBe(pos.count);
-    // planar patch corner shades smooth +z after topo-normal rebuild
     const nrm = geo.attributes.normal as T.BufferAttribute;
-    expect(new T.Vector3().fromBufferAttribute(nrm, 0).z).toBeGreaterThan(.9);
-  });
-  it('Taubin-relaxes a centre ridge without flattening the patch', () => {
-    const f = fakeScene(), geo = gridGeo(3, true);
-    f.face.geometry.dispose(); f.face.geometry = geo;
-    makeRig(f.scene);
-    const pos = geo.attributes.position as T.BufferAttribute;
-    const z = (i: number) => pos.getZ(i);
-    expect(z(4)).toBeGreaterThan(0);        // centre ridge survives (feature preserved)
-    expect(z(4)).toBeLessThan(.01);         // ...but is relaxed from .01 (subdivision + clamped Taubin)
-    expect(Math.abs(z(0))).toBeLessThan(.001); // corners stay put
+    const at = (i: number) => new T.Vector3().fromBufferAttribute(nrm, i);
+    // shared-corner families (verts 1/3 and 2/5) now shade identically
+    expect(at(1).angleTo(at(3))).toBeLessThan(1e-3);
+    expect(at(2).angleTo(at(5))).toBeLessThan(1e-3);
+    // and the shared normal lies between the two triangles' face normals
+    const tri1n = new T.Vector3(0, 0, 1);
+    const tri2n = new T.Vector3().crossVectors(
+      new T.Vector3(.04, .02, -.01).sub(new T.Vector3(.021, 0, .001)),
+      new T.Vector3(.02, .02, .001).sub(new T.Vector3(.021, 0, .001))).normalize();
+    const between = at(1).angleTo(tri1n);
+    expect(between).toBeGreaterThan(.05);
+    expect(between).toBeLessThan(tri1n.angleTo(tri2n));
+    expect(at(1).angleTo(tri2n)).toBeLessThan(tri1n.angleTo(tri2n));
+    // positions untouched (shading-only change; float32 storage rounds the literals)
+    const stored = (geo.attributes.position as T.BufferAttribute).array as Float32Array;
+    for (let i = 0; i < P.length; i++) expect(stored[i]).toBeCloseTo(P[i]!, 6);
   });
 });
 

@@ -19,170 +19,49 @@ interface Chain { bones: T.Bone[]; rest: T.Vector3[]; len: number[]; dir: T.Vect
 interface Ball { bone: T.Bone; off: T.Vector3; r: number; at: T.Vector3 }
 
 /**
- * Taubin position smoothing over the mesh adjacency (from its index buffer),
- * with per-vertex displacement clamped to maxDisp metres so sharp features
- * (nose tip, ear spikes) cannot be eaten — measured feature movement stays
- * under ~0.5 mm. Runs AFTER subdivideMidpoint, so it relaxes the straight
- * subdivision edges into a genuinely curved surface. The same operator is
- * applied to every morph-target position set, so expressions keep their
- * shapes. Normals are rebuilt afterwards by smoothTopoNormals.
+ * Smooths shading across the legacy GLB's non-indexed triangle soup. Duplicate
+ * corners sit ~1-3 mm apart (decimation cracks) with inconsistent per-face
+ * normals, which reads as hard facets on the cheeks/jaw. Vertices are greedily
+ * clustered by centroid proximity; every cluster receives the area-weighted
+ * average of its triangles' face normals (base normals, plus morph-target
+ * normals when present). Positions, topology, morph shapes and skinning are
+ * untouched — shading only.
  */
-function smoothPositions(geo: T.BufferGeometry, cycles = 2, maxDisp = .002) {
-  const posAttr = geo.attributes.position as T.BufferAttribute | undefined;
-  if (!posAttr) return;
-  const n = posAttr.count;
-  const nbrs: number[][] = Array.from({ length: n }, () => []);
-  const seen = new Set<number>();
-  const add = (a: number, b: number) => {
-    if (a === b) return;
-    const k = a < b ? a * n + b : b * n + a;
-    if (seen.has(k)) return;
-    seen.add(k); nbrs[a]!.push(b); nbrs[b]!.push(a);
-  };
-  const idx = geo.index?.array, total = (idx ? idx.length : n) - ((idx ? idx.length : n) % 3);
-  for (let t = 0; t < total; t += 3) {
-    const a = idx ? idx[t]! : t, b = idx ? idx[t + 1]! : t + 1, c = idx ? idx[t + 2]! : t + 2;
-    add(a, b); add(b, c); add(c, a);
-  }
-  const attrs: T.BufferAttribute[] = [posAttr, ...((geo.morphAttributes.position ?? []) as T.BufferAttribute[])];
-  const origs = attrs.map(a => (a.array as Float32Array).slice());
-  for (let cy = 0; cy < cycles; cy++) for (const coef of [.5, -.53]) {
-    for (const attr of attrs) {
-      const src = (attr.array as Float32Array).slice(), dst = (attr.array as Float32Array).slice();
-      for (let i = 0; i < n; i++) {
-        const nb = nbrs[i]!;
-        if (!nb.length) continue;
-        let ax = 0, ay = 0, az = 0;
-        for (const j of nb) { ax += src[j * 3]!; ay += src[j * 3 + 1]!; az += src[j * 3 + 2]!; }
-        const m = nb.length;
-        dst[i * 3] = src[i * 3]! + coef * (ax / m - src[i * 3]!);
-        dst[i * 3 + 1] = src[i * 3 + 1]! + coef * (ay / m - src[i * 3 + 1]!);
-        dst[i * 3 + 2] = src[i * 3 + 2]! + coef * (az / m - src[i * 3 + 2]!);
-      }
-      attr.array.set(dst); attr.needsUpdate = true;
-    }
-  }
-  // Clamp total displacement per vertex (feature protection).
-  attrs.forEach((attr, ai) => {
-    const arr = attr.array as Float32Array, orig = origs[ai]!;
-    for (let i = 0; i < n; i++) {
-      const dx = arr[i * 3]! - orig[i * 3]!, dy = arr[i * 3 + 1]! - orig[i * 3 + 1]!, dz = arr[i * 3 + 2]! - orig[i * 3 + 2]!;
-      const d = Math.hypot(dx, dy, dz);
-      if (d > maxDisp) { const s = maxDisp / d; arr[i * 3] = orig[i * 3]! + dx * s; arr[i * 3 + 1] = orig[i * 3 + 1]! + dy * s; arr[i * 3 + 2] = orig[i * 3 + 2]! + dz * s; }
-    }
-    attr.needsUpdate = true;
-  });
-}
-
-/**
- * Midpoint subdivision: each triangle is split into four at its edge
- * midpoints. The legacy tiers are decimated to large flat triangles (cheek
- * dihedrals ~7° mean on the face) — no normal trick hides that at close
- * range — so morphed meshes are subdivided (face twice: 4.6k -> 73k tris)
- * and then Taubin-relaxed, bringing cheek dihedrals to ~2° with <0.5 mm
- * feature movement. Every float attribute (position, normal, uv, color and
- * morph-target positions/normals) is averaged at midpoints — a linear
- * operator, so morph shapes subdivide exactly; skinIndex/skinWeight are
- * blended top-4 per midpoint so skinning follows. Original vertices keep
- * their indices; seams between duplicated verts stay intact, no cracks.
- */
-function subdivideMidpoint(geo: T.BufferGeometry, levels: number) {
-  for (let lv = 0; lv < levels; lv++) {
-    const index = geo.index?.array;
-    const posAttr = geo.attributes.position as T.BufferAttribute | undefined;
-    if (!index || !posAttr) return;
-    const n = posAttr.count, total = index.length - (index.length % 3);
-    const midOf = new Map<number, number>();
-    const midFor = (a: number, b: number) => {
-      const k = a < b ? a * n + b : b * n + a;
-      let m = midOf.get(k);
-      if (m === undefined) { m = n + midOf.size; midOf.set(k, m); }
-      return m!;
-    };
-    const newIndex = new Uint32Array((total / 3) * 12);
-    let o = 0;
-    for (let t = 0; t < total; t += 3) {
-      const a = index[t]!, b = index[t + 1]!, c = index[t + 2]!;
-      const ab = midFor(a, b), bc = midFor(b, c), ca = midFor(c, a);
-      newIndex[o++] = a; newIndex[o++] = ab; newIndex[o++] = ca;
-      newIndex[o++] = ab; newIndex[o++] = b; newIndex[o++] = bc;
-      newIndex[o++] = ca; newIndex[o++] = bc; newIndex[o++] = c;
-      newIndex[o++] = ab; newIndex[o++] = bc; newIndex[o++] = ca;
-    }
-    const mids = [...midOf.entries()].sort((x, y) => x[1] - y[1]).map(([k]) => k);
-    const n2 = n + mids.length;
-    const avgAttr = (attr: T.BufferAttribute): T.BufferAttribute => {
-      const k = attr.itemSize, src = attr.array as unknown as ArrayLike<number>;
-      const Ctor = attr.array.constructor as new (len: number) => Float32Array;
-      const dst = new Ctor(n2 * k);
-      dst.set(attr.array as Float32Array); // original verts unchanged (indices preserved)
-      for (let j = 0; j < mids.length; j++) {
-        const key = mids[j]!, a = Math.floor(key / n), b = key % n;
-        for (let c = 0; c < k; c++) dst[(n + j) * k + c] = (src[a * k + c]! + src[b * k + c]!) / 2;
-      }
-      const na = new T.BufferAttribute(dst, k);
-      na.name = attr.name; na.normalized = attr.normalized;
-      return na;
-    };
-    for (const name of Object.keys(geo.attributes)) {
-      if (name === 'skinIndex' || name === 'skinWeight') continue;
-      geo.setAttribute(name, avgAttr(geo.attributes[name]! as T.BufferAttribute));
-    }
-    for (const kind of ['position', 'normal'] as const) {
-      const list = geo.morphAttributes[kind];
-      if (list) geo.morphAttributes[kind] = list.map(a => avgAttr(a as T.BufferAttribute));
-    }
-    const skinIdx = geo.attributes.skinIndex as T.BufferAttribute | undefined;
-    const skinW = geo.attributes.skinWeight as T.BufferAttribute | undefined;
-    if (skinIdx && skinW) {
-      const sSrc = skinIdx.array as unknown as ArrayLike<number>, wSrc = skinW.array as unknown as ArrayLike<number>;
-      const SCtor = skinIdx.array.constructor as new (len: number) => Float32Array;
-      const sDst = new SCtor(n2 * 4), wDst = new Float32Array(n2 * 4);
-      sDst.set(skinIdx.array as Float32Array); wDst.set(skinW.array as Float32Array);
-      for (let j = 0; j < mids.length; j++) {
-        const key = mids[j]!, a = Math.floor(key / n), b = key % n;
-        const blend = new Map<number, number>();
-        for (const v of [a, b]) for (let c = 0; c < 4; c++) {
-          const bone = sSrc[v * 4 + c]!, w = (wSrc[v * 4 + c] ?? 0) * .5;
-          if (w > 0) blend.set(bone, (blend.get(bone) ?? 0) + w);
-        }
-        const top = [...blend.entries()].sort((x, y) => y[1] - x[1]).slice(0, 4);
-        const sum = top.reduce((s, e) => s + e[1], 0) || 1;
-        top.forEach(([bone, w], c) => { sDst[(n + j) * 4 + c] = bone; wDst[(n + j) * 4 + c] = w / sum; });
-      }
-      const si = new T.BufferAttribute(sDst, 4); si.name = skinIdx.name;
-      const sw = new T.BufferAttribute(wDst, 4); sw.name = skinW.name;
-      geo.setAttribute('skinIndex', si); geo.setAttribute('skinWeight', sw);
-    }
-    geo.setIndex(new T.BufferAttribute(newIndex, 1));
-  }
-}
-
-/**
- * Rebuilds vertex normals as the area-weighted average of adjacent triangle
- * face normals (base shape, plus morph-target shapes when normal targets
- * exist). After subdivision this turns the finer triangles into smooth
- * curved shading; seams between duplicated verts are preserved (each copy
- * averages only its own triangles).
- */
-function smoothTopoNormals(geo: T.BufferGeometry) {
+function smoothWeldedNormals(geo: T.BufferGeometry, tol = .003) {
   const pos = geo.attributes.position as T.BufferAttribute | undefined;
   if (!pos) return;
-  const n = pos.count;
-  const run = (pAttr: T.BufferAttribute, nAttr: T.BufferAttribute) => {
-    const acc = new Float32Array(n * 3);
+  const n = pos.count, v = new T.Vector3();
+  const cluster = new Int32Array(n).fill(-1);
+  const sums: T.Vector3[] = [], counts: number[] = [];
+  const grid = new Map<string, number[]>();
+  for (let i = 0; i < n; i++) {
+    v.fromBufferAttribute(pos, i);
+    const cx = Math.floor(v.x / tol), cy = Math.floor(v.y / tol), cz = Math.floor(v.z / tol);
+    let best = -1, bestD = tol;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const j of grid.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
+        const c = cluster[j]!;
+        const d = sums[c]!.clone().multiplyScalar(1 / counts[c]!).distanceTo(v);
+        if (d < bestD) { bestD = d; best = c; }
+      }
+    }
+    if (best < 0) { best = sums.length; sums.push(new T.Vector3()); counts.push(0); }
+    cluster[i] = best; sums[best]!.add(v); counts[best]!++;
+    const key = `${cx},${cy},${cz}`; let arr = grid.get(key); if (!arr) { arr = []; grid.set(key, arr); } arr.push(i);
+  }
+  const smoothFor = (pAttr: T.BufferAttribute, nAttr: T.BufferAttribute) => {
+    const acc = sums.map(() => new T.Vector3());
     const A = new T.Vector3(), B = new T.Vector3(), C = new T.Vector3(), ab = new T.Vector3(), ac = new T.Vector3(), fn = new T.Vector3();
-    const idx = geo.index?.array, total = idx ? idx.length - (idx.length % 3) : n - (n % 3);
+    const idx = geo.index?.array, total = (idx ? idx.length : n) - ((idx ? idx.length : n) % 3);
     for (let t = 0; t < total; t += 3) {
       const ia = idx ? idx[t]! : t, ib = idx ? idx[t + 1]! : t + 1, ic = idx ? idx[t + 2]! : t + 2;
       A.fromBufferAttribute(pAttr, ia); B.fromBufferAttribute(pAttr, ib); C.fromBufferAttribute(pAttr, ic);
       fn.crossVectors(ab.subVectors(B, A), ac.subVectors(C, A)); // magnitude = 2*area (area weighting)
-      for (const i of [ia, ib, ic]) { acc[i * 3]! += fn.x; acc[i * 3 + 1]! += fn.y; acc[i * 3 + 2]! += fn.z; }
+      acc[cluster[ia]!]!.add(fn); acc[cluster[ib]!]!.add(fn); acc[cluster[ic]!]!.add(fn);
     }
     for (let i = 0; i < n; i++) {
-      const x = acc[i * 3]!, y = acc[i * 3 + 1]!, z = acc[i * 3 + 2]!;
-      const l = Math.hypot(x, y, z);
-      if (l > 1e-12) nAttr.setXYZ(i, x / l, y / l, z / l);
+      const a = acc[cluster[i]!]!;
+      if (a.lengthSq() > 1e-12) { a.normalize(); nAttr.setXYZ(i, a.x, a.y, a.z); }
     }
     nAttr.needsUpdate = true;
   };
@@ -192,9 +71,9 @@ function smoothTopoNormals(geo: T.BufferGeometry) {
     for (let i = 0; i < n; i++) arr[i * 3 + 2] = 1;
     nrm = new T.BufferAttribute(arr, 3); geo.setAttribute('normal', nrm);
   }
-  run(pos, nrm);
+  smoothFor(pos, nrm);
   const mpos = geo.morphAttributes.position, mnrm = geo.morphAttributes.normal;
-  if (mpos && mnrm) for (let i = 0; i < Math.min(mpos.length, mnrm.length); i++) run(mpos[i] as T.BufferAttribute, mnrm[i] as T.BufferAttribute);
+  if (mpos && mnrm) for (let i = 0; i < Math.min(mpos.length, mnrm.length); i++) smoothFor(mpos[i] as T.BufferAttribute, mnrm[i] as T.BufferAttribute);
 }
 
 export class AvatarRig {
@@ -223,17 +102,8 @@ export class AvatarRig {
       ?? this.morphed.find(m => REQUIRED_MORPHS.every(n => m.morphTargetDictionary?.[n] !== undefined));
     const missing = REQUIRED_BONES.filter(b => !this.bones.has(b)), mm = REQUIRED_MORPHS.filter(n => face?.morphTargetDictionary?.[n] === undefined);
     if (missing.length || mm.length) throw new Error(`Character file is incomplete: ${[...missing, ...mm].join(', ')}`);
-    // De-facet the decimated skin (cheek/jaw panels): midpoint-subdivide, then
-    // Taubin-relax (displacement-clamped), then rebuild smooth normals. The
-    // face is the close-up complaint, so it gets two subdivision levels;
-    // other morphed meshes and the body get one. All base + morph positions.
-    for (const m of this.morphed) {
-      subdivideMidpoint(m.geometry, m.name === 'face' ? 2 : 1);
-      smoothPositions(m.geometry, 2, .002);
-      smoothTopoNormals(m.geometry);
-      m.geometry.computeBoundingSphere();
-    }
-    this.scene.traverse(o => { const m = o as T.Mesh; if (m.isMesh && m.name === 'body' && !this.morphed.includes(m)) { subdivideMidpoint(m.geometry, 1); smoothPositions(m.geometry, 2, .0025); smoothTopoNormals(m.geometry); m.geometry.computeBoundingSphere(); } });
+    // De-crack the face soup's per-face normals (cheek/jaw facets) — shading only.
+    for (const m of this.morphed) smoothWeldedNormals(m.geometry);
     this.pelvisRest.copy(this.bones.get('pelvis')!.position); this.group.updateMatrixWorld(true);
     for (const s of ['R', 'L']) {
       // Discover the chain (sorted by numeric suffix) instead of assuming 12 segments.
@@ -285,7 +155,7 @@ export class AvatarRig {
         }
         for (let it = 0; it < 4; it++) {
           for (let i = 1; i < c.p.length; i++) { const a = c.p[i - 1]!, p = c.p[i]!; this.t1.copy(p).sub(a); const l = this.t1.length() || 1e-6; this.t1.multiplyScalar((l - c.len[i - 1]!) / l); if (i === 1) p.sub(this.t1); else { p.addScaledVector(this.t1, -.6); a.addScaledVector(this.t1, .4); } }
-          for (let i = 2; i < c.p.length; i++) { const p = c.p[i]!; for (const b of this.balls) { this.t1.copy(p).sub(b.at); const l = this.t1.length(), r = b.r + .03; if (l < r && l > 1e-5) this.push(p, c.o[i]!, this.hit.copy(this.t1).multiplyScalar((r - l) / l)); }
+          for (let i = 2; i < c.p.length; i++) { const p = c.p[i]!; for (const b of this.balls) { this.t1.copy(p).sub(b.at); const l = this.t1.length(), r = b.r + .022; if (l < r && l > 1e-5) this.push(p, c.o[i]!, this.hit.copy(this.t1).multiplyScalar((r - l) / l)); }
             if (p.y < .03) this.push(p, c.o[i]!, this.hit.set(0, .03 - p.y, 0));
             if (this.surface && p.z < this.frontEdge + .02) { const top = this.surface(p.x, p.z) + .024, up = top - p.y, fwd = this.frontEdge + .02 - p.z; if (up > 0 && top > .03) this.push(p, c.o[i]!, up < .14 || fwd > .1 ? this.hit.set(0, up, 0) : this.hit.set(0, 0, fwd)); } }
         }
