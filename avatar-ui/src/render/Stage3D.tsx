@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as T from 'three';
 import type { AvatarController } from '../core/controller';
 import { damp } from '../core/math';
-import { AvatarRig, LEGACY_MODEL, MODEL, type Quality } from './AvatarRig';
+import { AvatarRig, LEGACY_MODEL, MODEL, XP_MODEL, type Quality } from './AvatarRig';
 import { BACKDROP, cameraFor, loungeTop, Workshop, type Shot } from './Workshop';
 
 export interface StageStats { fps: number; low: number; quality: Quality; triangles: number; drawCalls: number; loadMs: number }
@@ -20,9 +20,11 @@ function Scene({ ctl, quality, dropQuality, onProgress, onReady, onError, onStat
     const install = (r: AvatarRig) => { if (off) { r.dispose(); return; } rig.current?.dispose(); rig.current = r; scene.add(r.group); perf.current.loadMs = performance.now() - t0; perf.current.grace = 3; onReady(); };
     const fail = (e: unknown) => { if (!off) onError(e instanceof Error ? e.message : 'The character could not be loaded.'); };
     const url = MODEL[quality];
+    console.info(`[edna] loading avatar model ${url}${XP_MODEL ? ' (XP rig)' : ''}`);
     AvatarRig.load(url, f => { if (!off) onProgress(f); }).then(install).catch((e: unknown) => {
       // Opt-in XP model missing/invalid (e.g. GLB not copied in yet): fall back to the legacy tier.
       if (off || url === LEGACY_MODEL[quality]) { fail(e); return; }
+      console.warn(`[edna] ${url} failed to load — falling back to ${LEGACY_MODEL[quality]}. Is jinx-xp-full.glb in avatar-ui/public/models/ and the ui image rebuilt since?`);
       AvatarRig.load(LEGACY_MODEL[quality]).then(install).catch(fail);
     });
     return () => { off = true; };
