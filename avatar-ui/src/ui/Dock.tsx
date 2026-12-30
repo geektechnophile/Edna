@@ -6,7 +6,6 @@ import { Caption, Icon } from './bits';
 import { statusText, useKeys, useMic, useView } from './hooks';
 import { SettingsDialog } from './SettingsDialog';
 import { Stage } from './Stage';
-import { XP_MODEL } from '../render/xpModel';
 const DEV_TOOLS = import.meta.env.DEV || import.meta.env.VITE_DEV_PANEL === '1';
 const DevPanel = DEV_TOOLS ? lazy(() => import('./DevPanel')) : null;
 export function Dock({ s }: { s: Session }) {
@@ -46,11 +45,6 @@ export function Dock({ s }: { s: Session }) {
       {img && <div className="attachchip"><img src={img.thumb} alt="Attached" /><span>Image attached — ask a question about it, or just send.</span><button type="button" aria-label="Remove image" onClick={() => setImg(null)}>×</button></div>}
       {v.notice && <div className={`notice ${v.notice.kind}`} role={v.notice.kind === 'error' ? 'alert' : 'status'}><span>{v.notice.text}</span><button className="icon" aria-label="Dismiss" onClick={() => s.ctl.dismiss()}><Icon n="close" /></button></div>}
       {demo && v.messages.length > 0 && <div className="strip" role="group" aria-label="Lines to try">{PROMPTS.map(p => chip(p.text))}</div>}
-      {XP_MODEL && <div className="strip" role="group" aria-label="Avatar positions and expressions">
-        {([['Stand', 'standing'], ['Sit', 'sitting'], ['Walk', 'walking'], ['Lean', 'leaning'], ['Bend', 'bending'], ['Turn', 'turning'], ['Sleep', 'sleeping']] as const).map(([t, p]) => <button key={t} className="chip" onClick={() => s.ctl.showPosture(p)}>{t}</button>)}
-        <button className="chip" onClick={() => s.ctl.playGesture('wave')}>Wave</button>
-        {['Happy', 'Laughing', 'Excited', 'Sad', 'Angry', 'Confused', 'Surprised', 'Curious', 'Smirk', 'Serious', 'Neutral'].map(t => <button key={t} className="chip" onClick={() => s.ctl.showExpression(t.toLowerCase())}>{t}</button>)}
-      </div>}
       <form className="composer" onSubmit={e => { e.preventDefault(); if (img) { s.ctl.sayImage(text, { mime: img.mime, base64: img.base64 }, img.thumb); setImg(null); setText(''); } else if (text.trim()) { s.ctl.say(text); setText(''); } }}>
         <button type="button" className="send attach" aria-label="Attach an image to analyse" title="Attach image (pattern photo, label, diagram…)" onClick={() => fileRef.current?.click()}><Icon n="image" /></button>
         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={e => { void pickImage(e.target.files?.[0]); e.target.value = ''; }} />

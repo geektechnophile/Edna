@@ -1,7 +1,7 @@
 // After the build: writes dist/sw.js that stores every built file, so the installed app starts with no network.
 import { readdirSync, statSync, readFileSync, writeFileSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { join } from 'node:path';
 const D = 'dist', walk = d => readdirSync(d).flatMap(f => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
-const files = walk(D).filter(f => !/sw\.js$|devices\.html$|config\.json$|models\/jinx-(full|xp-full)/.test(f)), h = createHash('sha256'); for (const f of files) h.update(f).update(readFileSync(f));
+const files = walk(D).filter(f => !/sw\.js$|devices\.html$|config\.json$|models\/jinx-full/.test(f)), h = createHash('sha256'); for (const f of files) h.update(f).update(readFileSync(f));
 const list = ['./', ...files.map(f => './' + f.slice(D.length + 1))];
 writeFileSync(join(D, 'sw.js'), `const N='avatar-${h.digest('hex').slice(0, 12)}',L=${JSON.stringify(list)};
 self.addEventListener('install',e=>e.waitUntil(caches.open(N).then(c=>c.addAll(L)).then(()=>self.skipWaiting())));
