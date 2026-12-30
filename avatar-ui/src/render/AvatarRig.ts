@@ -3,7 +3,18 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { PoseOut } from '../core/engine';
 
 export type Quality = 'high' | 'medium' | 'low';
-export const MODEL: Record<Quality, string> = { high: 'models/jinx-full.glb', medium: 'models/jinx-medium.glb', low: 'models/jinx-low.glb' };
+// Legacy decimated tiers (default). The XP-rig export (tools/jinx-rig-audit) is a
+// single full-res tier, opt-in via ?xp URL param or VITE_XP_MODEL=1; the file must
+// exist at models/jinx-xp-full.glb (Stage3D falls back to LEGACY_MODEL on load error).
+export const LEGACY_MODEL: Record<Quality, string> = { high: 'models/jinx-full.glb', medium: 'models/jinx-medium.glb', low: 'models/jinx-low.glb' };
+const xpEnabled = (): boolean => {
+  try { if (new URLSearchParams(location.search).has('xp')) return true; } catch { /* non-browser (tests) */ }
+  return import.meta.env?.VITE_XP_MODEL === '1';
+};
+export const XP_MODEL = xpEnabled();
+export const MODEL: Record<Quality, string> = XP_MODEL
+  ? { high: 'models/jinx-xp-full.glb', medium: 'models/jinx-xp-full.glb', low: 'models/jinx-xp-full.glb' }
+  : LEGACY_MODEL;
 const REQUIRED_BONES = ['root', 'pelvis', 'spine', 'chest', 'neck', 'head', 'upperarm_R', 'upperarm_L', 'forearm_R', 'forearm_L', 'wrist_R', 'wrist_L', 'thigh_R', 'thigh_L', 'shin_R', 'shin_L', 'ankle_R', 'ankle_L', 'eye_R', 'eye_L', 'braid_R_01', 'braid_L_01'];
 const REQUIRED_MORPHS = ['jawOpen', 'eyeBlinkL', 'eyeBlinkR', 'mouthSmileL', 'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'browInnerUp'];
 const STEP = 1 / 120, V = () => new T.Vector3(), Qn = () => new T.Quaternion();

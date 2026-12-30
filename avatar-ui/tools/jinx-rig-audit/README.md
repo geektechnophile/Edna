@@ -93,7 +93,7 @@ every collection/bone name the UI script references.
 | Pose library (wave, point, explain, crossed arms, think…) | **NEEDS AUTHORING** | Zero body actions in blend (only `xpShape_Punch`/`Two_Fingers` hand shapes). Poses are authored in Blender (Rigify snap/IK-FK bake) then exported as FK joint presets; engine gesture layer already consumes named joint presets. |
 | Facial emotion presets (neutral/happy/smirk/curious/surprised/serious/angry/sad) | **NEEDS AUTHORING (scripted v1 ready)** | Full facial bone rig, zero emotion shapes. `bake_face_presets.py` authors 7 emotion presets on control bones and bakes to shape keys; offsets are first-pass and calibrated against its contact renders. |
 | Accurate lip-sync | **NEEDS AUTHORING (scripted v1 ready)** | Bone-only face ⇒ viseme-bake branch: script bakes `jawOpen` + 14 Oculus-style visemes (+required `eyeBlinkL/R`, `mouthSmileL`, `mouthFunnel`, `mouthPucker`, `mouthRollLower`, `browInnerUp`) to shape keys on all moving head-region meshes (incl. teeth/tongue, so the jaw doesn't detach). Phoneme→viseme timing stays in `lipsync.ts`. |
-| Real-time web export (.glb) | **NEEDS MAPPING (done) + bake** | 36,798 tris / 14 meshes / 281 DEF joints (XP armature only). `bone-mapping.json` filled and validated (62 sources, all deform). Remaining gates: DEF-flatten (implemented), texture packing (probe), face bake (scripted). |
+| Real-time web export (.glb) | ✅ **DONE — CONTRACT OK** | `jinx-xp-full.glb` (26.4 MB, 36,797 tris, 13 meshes, 281 joints, 15 embedded images, no Draco). Mapping validated (62 sources, all deform); DEF-flatten drift 0.00 mm; textures packed by exporter. Remaining: preset calibration from contact renders (step 3 loop) + in-browser test (step 6). |
 | Headless Blender render (.mp4) | **READY (fallback)** | Unchanged. |
 
 Effort from here (focused days): probe + first export/inspect **0.5–1d**;
@@ -187,9 +187,13 @@ couples jaw); `duration_sec` → beat length for hold/return blending.
    lips/brows are blind-authored offsets by design; the renders are the
    calibration loop.) Note the bake zeroes the pre-existing `Key 1` keys —
    check the neutral render against the GUI rest pose.
-4. **Export** from the BAKED copy (flatten + rename + mesh filtering are
-   built into the exporter; it must report **zero** missing canonical
-   bones/morphs):
+4. ✅ **Export** — done 2026-12-30 from `XP_Jinx_Rig_COPY_BAKED.blend`:
+   26.4 MB, 36,797 tris, 13 meshes, 281 joints, 15 images; `face` mesh (both
+   node and mesh name) carries all 8 required morphs + bake extras (35);
+   validator `CONTRACT: OK`. Notes: export must use the applied-modifier
+   path (`--apply-modifiers`, default on) or Blender 4.0's glTF exporter
+   drops the morph-bearing Head mesh; squatter control bones
+   (`root/chest/neck/head`) are auto-renamed `__CTRL_*`. Re-export command:
    ```bash
    blender --background XP_Jinx_Rig_COPY_BAKED.blend \
        --python ../jinx-rig-audit/export_jinx_glb.py -- \
@@ -200,7 +204,7 @@ couples jaw); `duration_sec` → beat length for hold/return blending.
    the pure-python contract check (no Blender needed) and push its output
    (or the GLB) back for verification:
    `python3 ../jinx-rig-audit/validate_glb.py jinx-xp-full.glb`
-   (Expect: images ≥ 1 only if textures are packed — see probe step.
+   (Expect: images ≥ 1 only if textures are packed — confirmed in the done run: 15 embedded.)
    Hundreds of `invalid driver … bbone_easein/out` warnings during export
    mean the Rigify add-on is disabled in your Blender preferences; enable it
    (Preferences → Add-ons → Rigify) to silence them and to use the rig UI
@@ -211,9 +215,12 @@ couples jaw); `duration_sec` → beat length for hold/return blending.
 5. **Tiers (optional now):** 36,798 tris already fits a single web tier;
    texture memory (2048² sets) will dominate GLB size. Decimate/resize only
    if the load test on low-end hardware demands it.
-6. **Integrate behind a flag**: serve `jinx-xp-full.glb` as a new tier and
-   load-test against `AvatarRig` validation in-browser; current `jinx-*.glb`
-   stays the instant fallback. Re-run vitest/typecheck/build.
+6. **Integrate behind a flag** — code done: `?xp` URL param (or
+   `VITE_XP_MODEL=1`) swaps all tiers to `models/jinx-xp-full.glb` in
+   `AvatarRig.ts`; `Stage3D` falls back to the legacy tier if the file is
+   missing. Remaining: copy the GLB to `avatar-ui/public/models/`, commit
+   it, then load-test in-browser with `?xp` (check blink/jaw morphs, braid
+   physics, proportions vs legacy). Current `jinx-*.glb` stays the default.
 7. **Lip-sync parity check**: play a known viseme timeline, compare mouth
    shapes against the Blender contact renders; tune presets/jaw coupling.
 8. **Pose library**: author wave/point/explain/think/… as FK poses in

@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as T from 'three';
 import type { AvatarController } from '../core/controller';
 import { damp } from '../core/math';
-import { AvatarRig, MODEL, type Quality } from './AvatarRig';
+import { AvatarRig, LEGACY_MODEL, MODEL, type Quality } from './AvatarRig';
 import { BACKDROP, cameraFor, loungeTop, Workshop, type Shot } from './Workshop';
 
 export interface StageStats { fps: number; low: number; quality: Quality; triangles: number; drawCalls: number; loadMs: number }
@@ -17,7 +17,14 @@ function Scene({ ctl, quality, dropQuality, onProgress, onReady, onError, onStat
   useEffect(() => { const w = new Workshop(quality); shop.current = w; scene.add(w.group); return () => { w.dispose(); shop.current = null; }; }, [scene, quality]);
   useEffect(() => {
     let off = false; const t0 = performance.now();
-    AvatarRig.load(MODEL[quality], f => { if (!off) onProgress(f); }).then(r => { if (off) { r.dispose(); return; } rig.current?.dispose(); rig.current = r; scene.add(r.group); perf.current.loadMs = performance.now() - t0; perf.current.grace = 3; onReady(); }).catch((e: unknown) => { if (!off) onError(e instanceof Error ? e.message : 'The character could not be loaded.'); });
+    const install = (r: AvatarRig) => { if (off) { r.dispose(); return; } rig.current?.dispose(); rig.current = r; scene.add(r.group); perf.current.loadMs = performance.now() - t0; perf.current.grace = 3; onReady(); };
+    const fail = (e: unknown) => { if (!off) onError(e instanceof Error ? e.message : 'The character could not be loaded.'); };
+    const url = MODEL[quality];
+    AvatarRig.load(url, f => { if (!off) onProgress(f); }).then(install).catch((e: unknown) => {
+      // Opt-in XP model missing/invalid (e.g. GLB not copied in yet): fall back to the legacy tier.
+      if (off || url === LEGACY_MODEL[quality]) { fail(e); return; }
+      AvatarRig.load(LEGACY_MODEL[quality]).then(install).catch(fail);
+    });
     return () => { off = true; };
   }, [quality, scene]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { rig.current?.dispose(); rig.current = null; }, []);
