@@ -173,6 +173,29 @@ def main() -> int:
                                        sum((b.co - a.co).length
                                            for a, b in zip(basis.data, key1.data)) / len(basis.data), 5)}
 
+    # --- collections / view-layer visibility (export debugging) -------------
+    def coll_states(lc, depth=0):
+        out = [{"name": lc.collection.name, "exclude": bool(lc.exclude),
+                "hide_viewport": bool(lc.collection.hide_viewport), "depth": depth}]
+        for ch in lc.children:
+            out += coll_states(ch, depth + 1)
+        return out
+
+    try:
+        report["layer_collections"] = coll_states(bpy.context.view_layer.layer_collection)
+    except Exception as exc:
+        report["layer_collections_error"] = repr(exc)
+    mesh_vis = {}
+    for obj in bpy.data.objects:
+        if obj.type == "MESH" and obj.parent == arm:
+            mesh_vis[obj.name] = {
+                "collections": [c.name for c in obj.users_collection],
+                "hide_viewport": bool(obj.hide_viewport),
+                "hide_get_viewlayer": safe(lambda o=obj: bool(o.hide_get()), None),
+                "selected": safe(lambda o=obj: bool(o.select_get()), None),
+            }
+    report["mesh_visibility"] = mesh_vis
+
     # --- scene ---------------------------------------------------------------
     scene = bpy.context.scene
     report["scene"] = {

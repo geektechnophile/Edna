@@ -183,8 +183,22 @@ def main() -> int:
     if args.flatten_def:
         flatten_def_hierarchy(bpy, arm)
 
+    # Canonical-name squatters: the generated rig still contains CONTROL bones
+    # literally named root/chest/neck/head. Renaming DEF-spine* onto those
+    # names collides — Blender silently suffixes the new bone (.001) and the
+    # canonical joint disappears from the deform-only GLB (observed in
+    # validation: root/chest/neck/head missing, pelvis/spine fine). Move any
+    # squatter that is not itself a mapping source out of the way first.
+    bone_map = mapping.get("bones", {})
+    sources = set(bone_map.values())
+    for canon in bone_map:
+        squatter = arm.data.bones.get(canon)
+        if squatter is not None and canon not in sources:
+            print(f"[export] squatter control bone '{canon}' -> '__CTRL_{canon}' (canonical name reserved)")
+            squatter.name = f"__CTRL_{canon}"
+
     rename_two_phase(
-        mapping.get("bones", {}),
+        bone_map,
         lambda old, new: setattr(arm.data.bones[old], "name", new),
         lambda name: name in arm.data.bones,
         "bones",
@@ -203,7 +217,10 @@ def main() -> int:
             f"shape_keys[{obj.name}]",
         )
 
-    missing_bones = [b for b in REQUIRED_BONES if b not in arm.data.bones]
+    # Check against DEFORM bones only: a same-named control bone must not be
+    # able to mask a missing canonical joint (the head.001 collision above).
+    deform_names = {b.name for b in arm.data.bones if b.use_deform}
+    missing_bones = [b for b in REQUIRED_BONES if b not in deform_names]
     # AvatarRig.ts reads required morphs from the mesh object named 'face'
     # (the Head object, renamed above during selection setup — which happens
     # after this check, hence the jawOpen fallback for the warning text).
@@ -267,6 +284,23 @@ def main() -> int:
             for kb in sk.key_blocks[1:]:
                 kb.value = 0.0
 
+    # Guarantee view-layer visibility first: if the meshes live in a
+    # collection excluded from the view layer, select_set(True) becomes a
+    # silent no-op and the glTF exporter skips them entirely (observed:
+    # skeleton-only GLB with 281 joints and 0 meshes). Linking into the
+    # master scene collection (which can never be excluded) + unhide fixes it.
+    for obj in [arm] + [o for o, _ in export_meshes]:
+        try:
+            bpy.context.scene.collection.objects.link(obj)
+        except Exception:
+            pass  # already a member of the master collection
+        try:
+            obj.hide_set(False)
+        except Exception:
+            pass
+        print(f"[export]   ensure-visible {obj.name}: collections="
+              f"{[c.name for c in obj.users_collection]}")
+
     # Select armature + export meshes. NOTE: no bpy.ops.object.select_all —
     # its poll can fail in --background mode; per-object select_set is safe.
     for obj in bpy.data.objects:
@@ -285,6 +319,13 @@ def main() -> int:
         bpy.context.view_layer.objects.active = arm
     except Exception as exc:
         print(f"[export] could not set active object (continuing): {exc}")
+    verified = [o.name for o in [arm] + [o for o, _ in export_meshes] if o.select_get()]
+    print(f"[export] verified selected in view layer: {len(verified)}/{selected} "
+          f"(select_set successes={selected})")
+    if len(verified) < selected:
+        print("[export] WARNING some objects did not actually select (excluded "
+              "collection?) — the GLB may be missing meshes. Check the "
+              "ensure-visible collection lines above.")
 
     out_path = Path(args.out).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
