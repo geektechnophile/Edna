@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS corpus_ingestion_registry (
   slug TEXT,
   chunks INTEGER NOT NULL DEFAULT 0,
   embedded INTEGER NOT NULL DEFAULT 0,
+  visual_count INTEGER NOT NULL DEFAULT 0,
+  visual_embedded INTEGER NOT NULL DEFAULT 0,
+  ocr_status TEXT NOT NULL DEFAULT 'not_run',
+  geometry_status TEXT NOT NULL DEFAULT 'not_run',
+  validation_status TEXT NOT NULL DEFAULT 'not_run',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   completed_at TEXT
@@ -64,8 +69,25 @@ class Registry:
         self._conn.row_factory = sqlite3.Row
         with self._conn:
             self._conn.executescript(SCHEMA)
+            self._ensure_columns()
         self.supabase_url = supabase_url
         self._sb = None  # lazy psycopg2 connection
+
+    def _ensure_columns(self):
+        """Add visual columns to pre-existing registry.sqlite3 files."""
+        cols = {r[1] for r in self._conn.execute(
+            "PRAGMA table_info(corpus_ingestion_registry)")}
+        wanted = {
+            "visual_count": "INTEGER NOT NULL DEFAULT 0",
+            "visual_embedded": "INTEGER NOT NULL DEFAULT 0",
+            "ocr_status": "TEXT NOT NULL DEFAULT 'not_run'",
+            "geometry_status": "TEXT NOT NULL DEFAULT 'not_run'",
+            "validation_status": "TEXT NOT NULL DEFAULT 'not_run'",
+        }
+        for name, decl in wanted.items():
+            if name not in cols:
+                self._conn.execute(
+                    f"ALTER TABLE corpus_ingestion_registry ADD COLUMN {name} {decl}")
 
     # ── supabase mirror (best effort) ────────────────────────────────
     def _sb_conn(self):
@@ -129,6 +151,9 @@ class Registry:
 
     def set_status(self, sha: str, status: str, error: str = None,
                    slug: str = None, chunks: int = None, embedded: bool = None,
+                   visual_count: int = None, visual_embedded: bool = None,
+                   ocr_status: str = None, geometry_status: str = None,
+                   validation_status: str = None,
                    bump_attempts: bool = False):
         fields = {"status": status, "updated_at": _now()}
         if error is not None:
@@ -139,6 +164,16 @@ class Registry:
             fields["chunks"] = chunks
         if embedded is not None:
             fields["embedded"] = 1 if embedded else 0
+        if visual_count is not None:
+            fields["visual_count"] = visual_count
+        if visual_embedded is not None:
+            fields["visual_embedded"] = 1 if visual_embedded else 0
+        if ocr_status is not None:
+            fields["ocr_status"] = ocr_status
+        if geometry_status is not None:
+            fields["geometry_status"] = geometry_status
+        if validation_status is not None:
+            fields["validation_status"] = validation_status
         if status == "completed":
             fields["completed_at"] = _now()
         if bump_attempts:
@@ -154,8 +189,9 @@ class Registry:
         sb = dict(fields)
         sb.pop("updated_at", None)
         sb.pop("attempts", None)
-        if "embedded" in sb:
-            sb["embedded"] = bool(sb["embedded"])
+        for bool_col in ("embedded", "visual_embedded"):
+            if bool_col in sb:
+                sb[bool_col] = bool(sb[bool_col])
         self._mirror(sha, **sb)
 
     def fail(self, sha: str, filename: str, error: str):

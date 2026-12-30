@@ -17,8 +17,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ingestion"))
 
 import extract as gx          # noqa: E402
+import geometry as geom       # noqa: E402
+from geometry_dxf import parse_dxf_geometry  # noqa: E402
 import indexer                # noqa: E402
 import parsers                # noqa: E402
+import visuals as vx          # noqa: E402
 from registry import Registry, sha256_hex  # noqa: E402
 
 indexer.embed_texts = lambda texts: None  # offline: chunks without vectors
@@ -99,6 +102,67 @@ def pdf_bytes():
     return bytes(out)
 
 
+def png_header_bytes(width=8, height=6):
+    return (b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR"
+            + width.to_bytes(4, "big") + height.to_bytes(4, "big")
+            + b"\x08\x02\x00\x00\x00" + b"\x00\x00\x00\x00")
+
+
+def svg_geometry_bytes():
+    return (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="100mm">'
+            b'<path id="outline" d="M0 0 H100 V50 H0 Z"/>'
+            b'<line id="grainline" x1="10" y1="25" x2="90" y2="25"/>'
+            b'<text x="100" y="25">Notch A</text></svg>')
+
+
+def dxf_pattern_bytes():
+    def pairs(items):
+        return "\n".join(f"{c}\n{v}" for c, v in items).encode()
+    return pairs([
+        ("0", "SECTION"), ("2", "HEADER"), ("9", "$INSUNITS"), ("70", "4"),
+        ("0", "ENDSEC"),
+        ("0", "SECTION"), ("2", "ENTITIES"),
+        ("0", "LWPOLYLINE"), ("8", "cut"), ("70", "1"),
+        ("10", "0"), ("20", "0"), ("10", "100"), ("20", "0"),
+        ("10", "100"), ("20", "50"), ("10", "0"), ("20", "50"),
+        ("0", "LINE"), ("8", "grainline"),
+        ("10", "10"), ("20", "25"), ("11", "90"), ("21", "25"),
+        ("0", "TEXT"), ("8", "notes"), ("10", "100"), ("20", "25"),
+        ("1", "Notch A"),
+        ("0", "ENDSEC"), ("0", "EOF"),
+    ])
+
+
+def epub_with_image_bytes():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("OEBPS/content.opf",
+                   '<package xmlns="http://www.idpf.org/2007/opf">'
+                   '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                   "<dc:title>Pattern Cutting Basics</dc:title></metadata>"
+                   '<manifest><item id="c1" href="c1.xhtml"/></manifest>'
+                   '<spine><itemref idref="c1"/></spine></package>')
+        z.writestr("OEBPS/c1.xhtml",
+                   '<html><body><h1>Drafting the bodice</h1>'
+                   '<img src="images/bodice.png" alt="Bodice front diagram"/>'
+                   "<p>Bust ease of 5 cm. Dart intake 9 cm at waist.</p>"
+                   "</body></html>")
+        z.writestr("OEBPS/images/bodice.png", png_header_bytes())
+    return buf.getvalue()
+
+
+def docx_with_image_bytes():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml",
+                   '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                   'wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'
+                   "Bodice block diagram.</w:t></w:r></w:p></w:body></w:document>")
+        z.writestr("word/media/image1.png", png_header_bytes())
+    return buf.getvalue()
+
+
 class ParserTests(unittest.TestCase):
     def test_markdown(self):
         doc = parsers.parse_file(Path("pack.md"), GARMENT_MD.encode())
@@ -166,6 +230,68 @@ class ExtractTests(unittest.TestCase):
         ext = gx.extract(parsers.parse_file(
             Path("x.md"), "# శీర్షిక\n\nఇది తెలుగు వచనం. ".encode()))
         self.assertEqual(ext.language, "te")
+
+
+class VisualTests(unittest.TestCase):
+    def test_svg_geometry(self):
+        geometry, metrics = geom.parse_svg_geometry(svg_geometry_bytes())
+        self.assertGreaterEqual(metrics["closed_outline_count"], 1)
+        self.assertAlmostEqual(metrics["total_length"], 380.0, delta=0.1)
+        self.assertGreaterEqual(metrics["grainline_count"], 1)
+        self.assertGreaterEqual(metrics["notch_count"], 1)
+        report = geom.validate_geometry(geometry, metrics, "svg")
+        self.assertIn("units", {r["check"] for r in report})
+        self.assertNotEqual(geom.validation_status(report), "fail")
+
+    def test_dxf_geometry(self):
+        geometry, metrics = parse_dxf_geometry(dxf_pattern_bytes())
+        self.assertEqual(metrics["units"], "mm")
+        self.assertGreaterEqual(metrics["closed_outline_count"], 1)
+        self.assertAlmostEqual(metrics["total_length"], 380.0, delta=0.1)
+        self.assertIn("Notch A", {l["text"] for l in geometry["labels"]})
+        self.assertGreaterEqual(metrics["grainline_count"], 1)
+        self.assertGreaterEqual(metrics["notch_count"], 1)
+
+    def test_epub_embedded_image_extraction(self):
+        assets = vx.extract_visual_assets(Path("book.epub"), epub_with_image_bytes())
+        self.assertEqual(len(assets), 1)
+        self.assertEqual(assets[0].source_kind, "embedded_image")
+        self.assertEqual(assets[0].caption_hint, "Bodice front diagram")
+
+    def test_docx_embedded_image_extraction(self):
+        assets = vx.extract_visual_assets(Path("block.docx"), docx_with_image_bytes())
+        self.assertEqual(len(assets), 1)
+        self.assertEqual(assets[0].locator, "word/media/image1.png")
+
+    def test_standalone_image_processing(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = vx.VisualOptions(ocr="off", vision_embed=False,
+                                    out_dir=Path(td) / "visuals")
+            records = vx.process_visual_assets(
+                "diagram.png", png_header_bytes(8, 6), "a" * 64, opts)
+            self.assertEqual(len(records), 1)
+            rec = records[0]
+            self.assertEqual(rec["source_kind"], "standalone_image")
+            self.assertEqual((rec["width_px"], rec["height_px"]), (8, 6))
+            self.assertTrue(Path(rec["storage_path"]).exists()
+                            or Path(td, "visuals").exists())
+
+    def test_dxf_visual_processing_geometry(self):
+        with tempfile.TemporaryDirectory() as td:
+            opts = vx.VisualOptions(ocr="off", vision_embed=False,
+                                    out_dir=Path(td) / "visuals")
+            records = vx.process_visual_assets(
+                "bodice.dxf", dxf_pattern_bytes(), "b" * 64, opts)
+            self.assertEqual(len(records), 1)
+            rec = records[0]
+            self.assertEqual(rec["source_kind"], "vector_file")
+            self.assertEqual(rec["metrics"]["units"], "mm")
+            self.assertIn("Vector geometry", rec["caption"])
+            self.assertIn("Notch A", rec["ocr_text"])
+            self.assertNotEqual(rec["validation_status"], "fail")
+            heading, body = vx.visual_chunk_text(rec)
+            self.assertIn("Visuals", heading)
+            self.assertIn("Notches", body)
 
 
 class PipelineTests(unittest.TestCase):

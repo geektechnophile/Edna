@@ -22,6 +22,8 @@ import os
 import re
 from pathlib import Path
 
+import visuals as vx
+
 HERE = Path(__file__).resolve().parent
 OUT_DIR = HERE / "out"
 TARGET, MAX = 2400, 4000
@@ -158,8 +160,10 @@ def _vector_literal(v):
     return "[" + ",".join(f"{x:.6f}" for x in v) + "]"
 
 
-def index_to_supabase(url, ext, slug, chunks, drive_file_id=None, source_urls=None):
+def index_to_supabase(url, ext, slug, chunks, drive_file_id=None, source_urls=None,
+                      visual_assets=None):
     import psycopg2
+    from psycopg2.extras import Json
 
     content = "\n\n".join(f"## {h}\n{b}" for h, b in ext.sections)
     conn = psycopg2.connect(url)
@@ -200,24 +204,134 @@ def index_to_supabase(url, ext, slug, chunks, drive_file_id=None, source_urls=No
                                VALUES (%s, %s, %s, %s, %s, %s, NULL)""",
                             (doc_id, c["language"], c["category"], c["section"],
                              c["ordinal"], c["content"]))
+
+                # Visual assets in a savepoint: a missing visual schema
+                # (not yet migrated) must not roll back the text chunks.
+                if visual_assets:
+                    cur.execute("SAVEPOINT visual_assets")
+                    try:
+                        cur.execute(
+                            "DELETE FROM garment_knowledge_visual_assets "
+                            "WHERE document_id = %s", (doc_id,))
+                        for r in visual_assets:
+                            base = (
+                                doc_id, r.get("source_sha256", ""), r.get("asset_sha256", ""),
+                                r["ordinal"], r.get("source_kind", "embedded_image"),
+                                r.get("source_filename"), r.get("page_number"),
+                                r.get("locator"), r.get("mime_type"),
+                                r.get("width_px"), r.get("height_px"), r.get("byte_size"),
+                                r.get("storage_path"), r.get("ocr_status", "pending"),
+                                r.get("ocr_text") or None, r.get("ocr_confidence"),
+                                r.get("caption"), r.get("caption_source"),
+                                r.get("embedding_model"))
+                            tail = (
+                                Json(r.get("geometry") or {}), Json(r.get("metrics") or {}),
+                                r.get("validation_status", "not_run"),
+                                Json(r.get("validation_report") or []),
+                                Json(r.get("metadata") or {}))
+                            insert_sql = (
+                                """INSERT INTO garment_knowledge_visual_assets
+                                     (document_id, source_sha256, asset_sha256, ordinal,
+                                      source_kind, source_filename, page_number, locator,
+                                      mime_type, width_px, height_px, byte_size,
+                                      storage_path, ocr_status, ocr_text, ocr_confidence,
+                                      caption, caption_source, embedding_model, embedding,
+                                      geometry, metrics, validation_status,
+                                      validation_report, metadata)
+                                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                                           %s,%s,%s,%s::vector,%s,%s,%s,%s,%s)
+                                   ON CONFLICT (source_sha256, ordinal) DO UPDATE SET
+                                     document_id=EXCLUDED.document_id,
+                                     asset_sha256=EXCLUDED.asset_sha256,
+                                     source_kind=EXCLUDED.source_kind,
+                                     page_number=EXCLUDED.page_number,
+                                     locator=EXCLUDED.locator,
+                                     mime_type=EXCLUDED.mime_type,
+                                     width_px=EXCLUDED.width_px, height_px=EXCLUDED.height_px,
+                                     byte_size=EXCLUDED.byte_size,
+                                     storage_path=EXCLUDED.storage_path,
+                                     ocr_status=EXCLUDED.ocr_status,
+                                     ocr_text=EXCLUDED.ocr_text,
+                                     ocr_confidence=EXCLUDED.ocr_confidence,
+                                     caption=EXCLUDED.caption,
+                                     caption_source=EXCLUDED.caption_source,
+                                     embedding_model=EXCLUDED.embedding_model,
+                                     embedding=EXCLUDED.embedding,
+                                     geometry=EXCLUDED.geometry, metrics=EXCLUDED.metrics,
+                                     validation_status=EXCLUDED.validation_status,
+                                     validation_report=EXCLUDED.validation_report,
+                                     metadata=EXCLUDED.metadata,
+                                     updated_at=now()
+                                   RETURNING id""")
+                            emb = r.get("embedding")
+                            if emb is not None:
+                                cur.execute(insert_sql.replace("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,\n                                           %s,%s,%s,%s,%s,%s,%s,%s,%s",
+                                                              "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,\n                                           %s,%s,%s,%s::vector,%s,%s,%s,%s,%s") if False else insert_sql,
+                                            base + (_vector_literal(emb),) + tail)
+                            else:
+                                cur.execute(insert_sql.replace("embedding,\n                                      geometry", "embedding,\n                                      geometry"),
+                                            base + (None,) + tail)
+                            row = cur.fetchone()
+                            asset_id = row[0] if row else None
+                            if asset_id and r.get("ocr_blocks"):
+                                for b in r["ocr_blocks"]:
+                                    cur.execute(
+                                        """INSERT INTO garment_knowledge_visual_ocr_blocks
+                                             (asset_id, block_no, text, confidence, bbox)
+                                           VALUES (%s,%s,%s,%s,%s)
+                                           ON CONFLICT (asset_id, block_no) DO UPDATE SET
+                                             text=EXCLUDED.text,
+                                             confidence=EXCLUDED.confidence,
+                                             bbox=EXCLUDED.bbox""",
+                                        (asset_id, b.get("block_no", 0), b.get("text", ""),
+                                         b.get("confidence"), Json(b.get("bbox") or {})))
+                        cur.execute("RELEASE SAVEPOINT visual_assets")
+                    except Exception as e:
+                        cur.execute("ROLLBACK TO SAVEPOINT visual_assets")
+                        log.warning("visual indexing failed (schema migrated? "
+                                    "see ingestion/schema.sql): %s", e)
     finally:
         conn.close()
 
 
-def index_to_jsonl(ext, slug, chunks) -> Path:
+def index_to_jsonl(ext, slug, chunks, visual_assets=None) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUT_DIR / f"{slug}.chunks.jsonl"
     with path.open("w", encoding="utf-8") as fh:
         for c in chunks:
-            fh.write(json.dumps(c, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(c, ensure_ascii=False, default=str) + "\n")
+    if visual_assets:
+        vpath = OUT_DIR / f"{slug}.visuals.jsonl"
+        with vpath.open("w", encoding="utf-8") as fh:
+            for r in visual_assets:
+                fh.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
     return path
 
 
 def index_extract(ext, sha256: str, drive_file_id=None, source_urls=None,
-                  supabase_url: str = None) -> dict:
+                  supabase_url: str = None, visual_assets=None) -> dict:
     """Chunk, embed (best effort), store. Returns result summary dict."""
     slug = slugify(ext.title, sha256[:12])
     chunks = chunk_extract(ext, slug)
+    # Visual OCR/caption/geometry summaries are indexed as text chunks too,
+    # so the existing text RAG can retrieve visual labels/measurements.
+    for rec in visual_assets or []:
+        vt = vx.visual_chunk_text(rec)
+        if not vt:
+            continue
+        heading, body = vt
+        ordinal = len(chunks)
+        header = f"[doc: {slug} | section: {heading} | lang: {ext.language}]"
+        chunks.append({
+            "id": f"{slug}#v{ordinal:03d}",
+            "slug": slug,
+            "language": ext.language,
+            "category": ext.category,
+            "section": heading,
+            "ordinal": ordinal,
+            "content": f"{header}\n\n{body}",
+            "embedding": None,
+        })
     if not chunks:
         raise ValueError("no chunks produced from extraction")
     embeddings = embed_texts([c["content"] for c in chunks])
@@ -229,9 +343,12 @@ def index_extract(ext, sha256: str, drive_file_id=None, source_urls=None,
     url = supabase_url or os.environ.get("SUPABASE_DB_URL")
     if url:
         index_to_supabase(url, ext, slug, chunks,
-                          drive_file_id=drive_file_id, source_urls=source_urls)
+                          drive_file_id=drive_file_id, source_urls=source_urls,
+                          visual_assets=visual_assets)
         target = "supabase"
     else:
-        index_to_jsonl(ext, slug, chunks)
+        index_to_jsonl(ext, slug, chunks, visual_assets=visual_assets)
         target = "jsonl"
-    return {"slug": slug, "chunks": len(chunks), "embedded": embedded, "target": target}
+    summary = vx.visual_summary(visual_assets or [])
+    return {"slug": slug, "chunks": len(chunks), "embedded": embedded,
+            "target": target, **summary}

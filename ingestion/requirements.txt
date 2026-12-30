@@ -1,6 +1,8 @@
 # Core pipeline runs on the stdlib alone. Optional extras by feature:
 # --- PDF text extraction (strongly recommended for scanned/book PDFs)
 pypdf>=4.0
+# --- PDF embedded-image extraction + diagram page renders for visuals
+PyMuPDF>=1.24
 # --- YAML sidecar files (falls back to a subset parser without it)
 PyYAML>=6.0
 # --- Image dimensions/EXIF (falls back to header-only metadata without it)

@@ -48,6 +48,7 @@ import drive_client as dc
 import extract as gx
 import indexer
 import parsers
+import visuals as vx
 from registry import Registry, sha256_hex
 
 log = logging.getLogger("corpus-ingest")
@@ -74,10 +75,26 @@ class ValidationError(RuntimeError):
     pass
 
 
+def visual_options_from_args(args) -> vx.VisualOptions:
+    """Build VisualOptions from CLI args (tolerant of test stub namespaces)."""
+    return vx.VisualOptions(
+        enabled=getattr(args, "visuals", True),
+        ocr=getattr(args, "ocr", "auto"),
+        ocr_lang=getattr(args, "ocr_lang", os.environ.get("CORPUS_OCR_LANG", "eng")),
+        vision_embed=getattr(args, "vision_embed", True),
+        caption=getattr(args, "caption", "off"),
+        geometry=getattr(args, "geometry", True),
+        limit=getattr(args, "visual_limit_per_doc", 0) or 0,
+        strict=getattr(args, "strict_visual", False),
+        out_dir=Path(args.visual_out_dir) if getattr(args, "visual_out_dir", None) else None,
+    )
+
+
 # ── shared per-file processing (bytes in -> indexed) ─────────────────
 
 def process_bytes(name, data, registry, drive_file_id=None, mime_type=None,
-                  supabase_url=None, strict=False, require_embeddings=False):
+                  supabase_url=None, strict=False, require_embeddings=False,
+                  visual_options=None):
     """Hash -> parse -> extract -> validate -> chunk/embed/index.
 
     Returns (outcome, sha) where outcome is 'indexed' or 'duplicate'.
@@ -120,21 +137,47 @@ def process_bytes(name, data, registry, drive_file_id=None, mime_type=None,
     registry.set_status(sha, "extracted")
     registry.set_status(sha, "validated")
 
+    # Visual layer: embedded/standalone images, OCR, vision embeddings,
+    # captions, and SVG/DXF geometry. Errors are recorded per-asset and
+    # only fail the file when --strict-visual is set.
+    vopts = visual_options or vx.VisualOptions()
+    visual_records = []
+    if vopts.enabled:
+        visual_records = vx.process_visual_assets(name, data, sha, vopts)
+        vsummary = vx.visual_summary(visual_records)
+        if visual_records:
+            log.info("[%s] visuals: count=%d ocr=%s geometry=%s validation=%s embedded=%s",
+                     name, vsummary["visual_count"], vsummary["ocr_status"],
+                     vsummary["geometry_status"], vsummary["validation_status"],
+                     vsummary["visual_embedded"])
+        if vopts.strict and vsummary["has_error"]:
+            errs = [e for r in visual_records for e in r.get("metadata", {}).get("errors", [])]
+            raise RuntimeError(f"strict visual processing failed: {errs[:3]}")
+
     result = indexer.index_extract(
-        ext, sha, drive_file_id=drive_file_id, supabase_url=supabase_url)
+        ext, sha, drive_file_id=drive_file_id, supabase_url=supabase_url,
+        visual_assets=visual_records)
     if require_embeddings and not result["embedded"]:
         raise RuntimeError("indexing produced no embeddings "
                            "(--require-embeddings); install sentence-transformers "
                            "with network access to the model hub, or drop the flag")
+    if require_embeddings and visual_records and not result.get("visual_embedded"):
+        raise RuntimeError("visual indexing produced no embeddings for some assets "
+                           "(--require-embeddings); check vision model availability")
     if not result["embedded"]:
         log.warning("[%s] indexed WITHOUT embeddings (target=%s, chunks=%d) — "
                     "re-run embedder to populate vectors", name,
                     result["target"], result["chunks"])
     registry.set_status(sha, "indexed", slug=result["slug"],
-                        chunks=result["chunks"], embedded=result["embedded"])
-    log.info("[%s] indexed: slug=%s chunks=%d embedded=%s target=%s",
+                        chunks=result["chunks"], embedded=result["embedded"],
+                        visual_count=result.get("visual_count", 0),
+                        visual_embedded=result.get("visual_embedded", False),
+                        ocr_status=result.get("ocr_status", "not_run"),
+                        geometry_status=result.get("geometry_status", "not_run"),
+                        validation_status=result.get("validation_status", "not_run"))
+    log.info("[%s] indexed: slug=%s chunks=%d embedded=%s visuals=%d target=%s",
              name, result["slug"], result["chunks"], result["embedded"],
-             result["target"])
+             result.get("visual_count", 0), result["target"])
     return "indexed", sha
 
 
@@ -192,10 +235,19 @@ class DrivePipeline:
             outcome, sha = process_bytes(
                 name, data, self.registry, drive_file_id=fid,
                 mime_type=f.get("mimeType"), supabase_url=self.args.supabase_url,
-                strict=self.args.strict, require_embeddings=self.args.require_embeddings)
+                strict=self.args.strict, require_embeddings=self.args.require_embeddings,
+                visual_options=visual_options_from_args(self.args))
             new_name = dc.DriveClient.conflict_free_name(name, completed_names)
-            self.client.move(fid, self.completed, parent,
-                             new_name if new_name != name else None)
+            try:
+                self.client.move(fid, self.completed, parent,
+                                 new_name if new_name != name else None)
+            except Exception as move_exc:
+                # Content is indexed; leave the file in PENDING so the next
+                # run retries only the verified move (no re-embedding).
+                log.error("[%s] indexed but move to COMPLETED failed (%r); "
+                          "left in PENDING for next run", name, move_exc)
+                stats["failed"] += 1
+                return
             completed_names.add(new_name)
             self.registry.set_status(sha, "completed")
             stats["completed"] += 1
@@ -273,7 +325,8 @@ class LocalPipeline:
                 outcome, sha = process_bytes(
                     name, path.read_bytes(), self.registry,
                     supabase_url=self.args.supabase_url, strict=self.args.strict,
-                    require_embeddings=self.args.require_embeddings)
+                    require_embeddings=self.args.require_embeddings,
+                    visual_options=visual_options_from_args(self.args))
                 dest_name = self._free_name(self.completed, name)
                 path.replace(self.completed / dest_name)
                 self.registry.set_status(sha, "completed")
@@ -320,6 +373,23 @@ def main(argv=None):
                     help="fail (route to FAILED) if embeddings unavailable")
     ap.add_argument("--limit", type=int, default=0, help="process at most N files/pass")
     ap.add_argument("--requeue-failed", action="store_true")
+    ap.add_argument("--no-visuals", dest="visuals", action="store_false",
+                    help="disable visual extraction/OCR/vision/geometry")
+    ap.add_argument("--ocr", choices=["auto", "off", "tesseract", "easyocr"],
+                    default="auto", help="OCR backend (default auto)")
+    ap.add_argument("--ocr-lang", default=os.environ.get("CORPUS_OCR_LANG", "eng"))
+    ap.add_argument("--no-vision-embed", dest="vision_embed", action="store_false",
+                    help="skip CLIP image embeddings")
+    ap.add_argument("--caption", choices=["off", "ollama"], default="off",
+                    help="optional Ollama VLM captions (off by default)")
+    ap.add_argument("--no-geometry", dest="geometry", action="store_false",
+                    help="skip SVG/DXF geometry parsing/validation")
+    ap.add_argument("--visual-limit-per-doc", type=int, default=0,
+                    help="max visual assets per file (0 = unlimited)")
+    ap.add_argument("--visual-out-dir", default=None,
+                    help="directory for extracted visual artifacts")
+    ap.add_argument("--strict-visual", action="store_true",
+                    help="route file to FAILED if any visual stage records an error")
     ap.add_argument("--local-root", help="local mode: <root>/{pending,completed,failed}")
     ap.add_argument("--registry-db", default=None, help="SQLite registry path")
     ap.add_argument("--supabase-url", default=os.environ.get("SUPABASE_DB_URL"))

@@ -56,6 +56,11 @@ create table if not exists corpus_ingestion_registry (
   slug text,
   chunks int not null default 0,
   embedded boolean not null default false,
+  visual_count int not null default 0,
+  visual_embedded boolean not null default false,
+  ocr_status text not null default 'not_run',
+  geometry_status text not null default 'not_run',
+  validation_status text not null default 'not_run',
   created_at timestamptz default now(),
   updated_at timestamptz default now(),
   completed_at timestamptz

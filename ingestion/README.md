@@ -13,10 +13,13 @@ with a `<filename>.error.log` beside them. Re-running is always safe.
 ## Formats
 
 PDF, EPUB, SVG, DXF, JSON, YAML, CSV, TXT, MD, DOCX, images
-(stdlib-first parsers; `pypdf`/`PyYAML`/`Pillow` used when installed —
-see `requirements.txt`). Images are indexed as metadata records (no OCR).
-Image-only scanned PDFs fail validation and route to FAILED with a log
-saying OCR is required.
+(stdlib-first parsers; `pypdf`/`PyMuPDF`/`PyYAML`/`Pillow` used when
+installed — see `requirements.txt`). Visual content is handled by the
+visual layer below: embedded images/diagrams are extracted and indexed,
+standalone images are processed as visual knowledge, and SVG/DXF files
+are parsed for real geometry. Image-only scanned PDFs still need OCR
+(rendered pages are OCR’d when a backend is available; otherwise the
+asset is stored with `ocr_status` recorded rather than dropped).
 
 ## Structured extraction
 
@@ -26,6 +29,36 @@ saying OCR is required.
 specifications** (GSM, composition, width…), **construction notes** — into
 a leading "Structured facts" section so they are retrievable, detects
 EN/TE, and guesses the existing corpus category.
+
+## Visual layer (images, diagrams, vector geometry)
+
+`visuals.py` extracts every embedded image/diagram from PDF (embedded
+images + renders of vector-heavy pages), EPUB and DOCX media, and treats
+standalone images as visual assets. Each asset is stored as a local
+artifact under `ingestion/out/visuals/<sha12>/` and indexed in
+`garment_knowledge_visual_assets` linked to its source document/page:
+OCR text + label blocks (`garment_knowledge_visual_ocr_blocks`,
+Tesseract by default), CLIP ViT-B/32 **512-dim image embeddings**, and
+captions from embedded alt text (optional Ollama VLM with
+`--caption ollama`). OCR/caption/geometry summaries are also indexed as
+normal text chunks, so text RAG can retrieve visual labels.
+
+`geometry.py` / `geometry_dxf.py` parse SVG/DXF into primitives
+(polylines, curves/splines, arcs, circles, text, inserts) with lengths,
+angles, bounding boxes and closed-outline flags, and detect notches,
+grainlines and seam allowances (including rough SA width estimates).
+`validate_geometry` produces a per-asset report (units/scale, closed
+outlines, grainline/notch/SA presence). Raster photos/scans are not
+geometrically validated in this layer — that needs scale calibration
+and contour detection.
+
+Visual-stage errors are recorded per asset (`ocr_status`, metadata
+`errors`) and do not by themselves route the file to FAILED; add
+`--strict-visual` to make them fatal. Use `--no-visuals`, `--ocr`,
+`--no-vision-embed`, `--caption`, `--no-geometry`, and
+`--visual-limit-per-doc` to tune behaviour. Before first use, apply the
+visual schema: `psql "$SUPABASE_DB_URL" -f ingestion/schema.sql`
+(idempotent; also adds the registry visual columns).
 
 ## Registry & resume semantics
 
@@ -68,9 +101,10 @@ is retried once with `batch_size=1` (on CPU if needed).
 
 ```bash
 export GOOGLE_DRIVE_ACCESS_TOKEN=$(gcloud auth print-access-token)  # or GOOGLE_APPLICATION_CREDENTIALS=/path/service-account.json (shared onto the folders)
-export SUPABASE_DB_URL=postgresql://postgres.<ref>:<pwd>@aws-0-…pooler.supabase.com:5432/postgres
+export SUPABASE_DB_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'  # local Supabase; for cloud use the full Session-pooler URL from Project Settings → Database, quoted, with real ref/password
 cd ingestion
 pip install -r requirements.txt
+psql "$SUPABASE_DB_URL" -f schema.sql   # visual tables + registry columns (idempotent)
 
 python ingest.py --dry-run     # list PENDING, change nothing
 python ingest.py               # one pass
@@ -86,7 +120,7 @@ python ingest.py --local-root ./corpus-root   # corpus-root/{pending,completed,f
 ```
 
 Logs: console + `ingestion/logs/ingest.log` (INFO/DEBUG/ERROR per file).
-Tests: `python ../tests/test_ingestion.py` (14 tests, stdlib-only OK).
+Tests: `python ../tests/test_ingestion.py` (20 tests, stdlib-only OK).
 
 Current PENDING contents at build time: two EPUBs of *Metric Pattern
 Cutting for Menswear* and the Aldrich *Metric Pattern Cutting for
