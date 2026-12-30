@@ -291,6 +291,18 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(vx.coerce_image_features({"image_embeds": [[1.0]]}), [[1.0]])
         self.assertEqual(vx.coerce_image_features(([[2.0]],)), [[2.0]])
 
+    def test_schema_has_visual_tables(self):
+        # Regression guard: the visual DDL must live in schema.sql itself,
+        # not only in the cloud migration — otherwise `psql -f schema.sql`
+        # on a local Supabase silently creates no visual tables.
+        sql = (ROOT / "ingestion" / "schema.sql").read_text(encoding="utf-8").lower()
+        self.assertIn("create table if not exists garment_knowledge_visual_assets", sql)
+        self.assertIn("create table if not exists garment_knowledge_visual_ocr_blocks", sql)
+        self.assertIn("embedding vector(512)", sql)
+        self.assertIn("unique (source_sha256, ordinal)", sql)
+        self.assertIn("add column if not exists visual_count", sql)
+        self.assertIn("pg_trgm", sql)
+
     def test_dxf_visual_processing_geometry(self):
         with tempfile.TemporaryDirectory() as td:
             opts = vx.VisualOptions(ocr="off", vision_embed=False,

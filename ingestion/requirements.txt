@@ -7,6 +7,10 @@ PyMuPDF>=1.24
 PyYAML>=6.0
 # --- Image dimensions/EXIF (falls back to header-only metadata without it)
 Pillow>=10.0
+# --- OCR: Python wrapper for the Tesseract binary (also install the
+#     system package, e.g. `sudo apt-get install -y tesseract-ocr`;
+#     without the binary OCR is skipped even with this package)
+pytesseract>=0.3.13
 # --- Embeddings (BAAI/bge-m3, same model as rag/embedder.py)
 sentence-transformers>=3.0
 # --- Supabase indexing / registry mirror
