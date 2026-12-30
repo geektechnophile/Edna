@@ -17,8 +17,13 @@ services:
       - .env
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    ports:
-      - "127.0.0.1:8765:8765"   # direct WS access for debugging; the UI uses the nginx /avatar-ws proxy
+    # No host port published by default: the UI reaches this server over
+    # the compose network through the nginx /avatar-ws proxy. Publishing
+    # 8765 only invites "port is already allocated" when a host-side
+    # edna_avatar_server.py (non-Docker run) is also listening. For
+    # direct debugging, uncomment:
+    # ports:
+    #   - "127.0.0.1:8765:8765"
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 2).close()"]
       interval: 10s

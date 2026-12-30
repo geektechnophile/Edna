@@ -142,9 +142,12 @@ reference sheets) were not imported — the finished models in
 ## Troubleshooting
 
 - **Docker: `Bind for 0.0.0.0:8765 failed: port is already allocated`** — a
-  host-side `edna_avatar_server.py` from a non-Docker run still holds
-  8765. Stop it (`sudo fuser -k 8765/tcp`) or remap the server's
-  published port in `docker-compose.yml`.
+  host-side `edna_avatar_server.py` from a non-Docker run (or a leftover
+  container) holds 8765. The server publishes **no** host port by
+  default (the UI uses the in-network nginx proxy), so after pulling
+  this state you can just `docker compose down && docker compose up`
+  without killing anything. If you uncomment the debug port mapping,
+  stop the host process first (`sudo fuser -k 8765/tcp`).
 - **Docker: nginx `host not found in upstream "server"`** — fixed by
   resolving `server` per-request via Docker DNS in `nginx.conf`. If you
   see it on an older image: `docker compose down`, pull/rebuild
