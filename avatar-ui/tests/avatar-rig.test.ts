@@ -1,0 +1,80 @@
+import * as T from 'three';
+import { describe, expect, it } from 'vitest';
+import { AvatarRig } from '../src/render/AvatarRig';
+import type { PoseOut } from '../src/core/engine';
+import type { Q } from '../src/core/math';
+
+// Synthetic skeleton with deliberately non-identity rest frames (like the Rigify XP
+// export): head and upper arms carry a 90-degree Z rest rotation, where the legacy
+// jinx-*.glb joints are all world-aligned identity. Engine quaternions are legacy-frame,
+// so apply() must retarget them by each bone's rest delta.
+const bone = (name: string, parent: T.Object3D, x = 0, y = 0, z = 0, q?: T.Quaternion) => {
+  const b = new T.Bone(); b.name = name; b.position.set(x, y, z); if (q) b.quaternion.copy(q); parent.add(b); return b;
+};
+const qz = (deg: number) => new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), deg * Math.PI / 180);
+const qx = (deg: number) => new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), deg * Math.PI / 180);
+function fakeScene(scaleY = 1) {
+  const s = scaleY, scene = new T.Group();
+  const root = bone('root', scene);
+  const pelvis = bone('pelvis', root, 0, .9 * s, 0);
+  const spine = bone('spine', pelvis, 0, .1 * s, 0);
+  const chest = bone('chest', spine, 0, .13 * s, 0);
+  const neck = bone('neck', chest, 0, .19 * s, 0);
+  const head = bone('head', neck, 0, .07 * s, 0, qz(90));
+  bone('eye_L', head, .03, .1, .05); bone('eye_R', head, -.03, .1, .05);
+  const uaL = bone('upperarm_L', chest, .13 * s, .15 * s, 0, qz(90));
+  const faL = bone('forearm_L', uaL, .25 * s, 0, 0);
+  bone('wrist_L', faL, .22 * s, 0, 0);
+  const uaR = bone('upperarm_R', chest, -.13 * s, .15 * s, 0, qz(-90));
+  const faR = bone('forearm_R', uaR, -.25 * s, 0, 0);
+  bone('wrist_R', faR, -.22 * s, 0, 0);
+  for (const sd of ['L', 'R']) {
+    const th = bone(`thigh_${sd}`, pelvis, (sd === 'L' ? 1 : -1) * .07, -.03 * s, 0);
+    const sh = bone(`shin_${sd}`, th, 0, -.41 * s, 0);
+    bone(`ankle_${sd}`, sh, 0, -.32 * s, 0);
+    bone(`braid_${sd}_01`, head, 0, .05, 0); bone(`braid_${sd}_02`, head, 0, .05, 0);
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0], 3));
+  geo.morphAttributes.position = ['jawOpen', 'eyeBlinkL', 'eyeBlinkR', 'mouthSmileL', 'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'browInnerUp']
+    .map(n => { const a = new T.Float32BufferAttribute([0, 0, 0], 3); a.name = n; return a; });
+  const face = new T.Mesh(geo); face.name = 'face'; head.add(face);
+  return { scene, head, uaL, faL };
+}
+const makeRig = (scene: T.Object3D) => new (AvatarRig as unknown as new (s: T.Object3D) => AvatarRig)(scene);
+const pose = (joints: Record<string, T.Quaternion> = {}): PoseOut => ({
+  rootPos: [0, 0, 0], rootQ: [0, 0, 0, 1], pelvis: [0, 0, 0],
+  joints: new Map<string, Q>(Object.entries(joints).map(([k, q]): [string, Q] => [k, [q.x, q.y, q.z, q.w]])),
+  morphs: {}, dent: 0, lounge: 0, crate: 0, floorSpeed: 0, heading: 0, speechMouth: 0,
+});
+const worldQ = (o: T.Object3D) => o.getWorldQuaternion(new T.Quaternion());
+
+describe('AvatarRig rest-frame retargeting', () => {
+  it('preserves the model rest pose when the engine drives identity joints', () => {
+    const f = fakeScene(), rig = makeRig(f.scene);
+    rig.group.updateMatrixWorld(true);
+    const rest = worldQ(f.uaL).clone(), restHead = worldQ(f.head).clone();
+    rig.apply(pose());
+    rig.group.updateMatrixWorld(true);
+    expect(worldQ(f.uaL).angleTo(rest)).toBeLessThan(1e-4);
+    expect(worldQ(f.head).angleTo(restHead)).toBeLessThan(1e-4);
+  });
+  it('places driven bones at legacyWorld * restWorld (not the raw engine quaternion)', () => {
+    const f = fakeScene(), rig = makeRig(f.scene);
+    rig.group.updateMatrixWorld(true);
+    const restUa = worldQ(f.uaL).clone(); // rotZ(90) in this fixture
+    const engineQ = qx(-90);              // legacy-frame pose for upperarm_L
+    rig.apply(pose({ upperarm_L: engineQ }));
+    rig.group.updateMatrixWorld(true);
+    const expected = engineQ.clone().multiply(restUa);
+    expect(worldQ(f.uaL).angleTo(expected)).toBeLessThan(1e-3);
+    expect(worldQ(f.faL).angleTo(expected)).toBeLessThan(1e-3); // undriven child follows
+    // …and it is NOT the naive direct-apply result (engine quat as local rotation):
+    expect(worldQ(f.uaL).angleTo(engineQ)).toBeGreaterThan(.5);
+  });
+  it('normalises a differently-scaled skeleton toward legacy height', () => {
+    const tall = makeRig(fakeScene(2).scene);
+    expect(tall.group.scale.x).toBeLessThan(.99); // span doubled -> scaled down (clamped)
+    expect(tall.group.scale.x).toBeGreaterThanOrEqual(.6);
+  });
+});
