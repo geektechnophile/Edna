@@ -105,3 +105,29 @@ describe('XP expression morphs in engine presets', () => {
     expect(run(e).morphs.emo_smirk ?? 0).toBeCloseTo(.9);
   });
 });
+
+describe('XP spine damp (?spine=)', () => {
+  const withSearch = (q: string, fn: () => void) => {
+    (globalThis as { location?: unknown }).location = { search: q };
+    try { fn(); } finally { delete (globalThis as { location?: unknown }).location; }
+  };
+  it('spine=0 keeps spine/chest at rest despite engine bend', () => {
+    withSearch('?xp&spine=0', () => {
+      const f = fakeScene(), rig = makeRig(f.scene);
+      rig.group.updateMatrixWorld(true);
+      const restHead = worldQ(f.head).clone();
+      rig.apply(pose({ spine: qx(30), chest: qx(20) }));
+      rig.group.updateMatrixWorld(true);
+      expect(worldQ(f.head).angleTo(restHead)).toBeLessThan(1e-3);
+    });
+  });
+  it('spine=0.5 halves the spine bend', () => {
+    withSearch('?xp&spine=0.5', () => {
+      const f = fakeScene(), rig = makeRig(f.scene), spine = rig.bones.get('spine')!;
+      rig.apply(pose({ spine: qx(30) }));
+      rig.group.updateMatrixWorld(true);
+      const ang = worldQ(spine).angleTo(new T.Quaternion()) * 180 / Math.PI;
+      expect(Math.abs(ang - 15)).toBeLessThan(2);
+    });
+  });
+});

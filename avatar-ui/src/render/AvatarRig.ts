@@ -89,6 +89,9 @@ const LEGACY_LOCAL = new Map<string, T.Quaternion>(LEGACY_ORDER.map(n => {
   const p = LEGACY_PARENT[n]!, w = new T.Quaternion().fromArray(LEGACY_REST_Q[n]!);
   return [n, p && LEGACY_REST_Q[p] ? new T.Quaternion().fromArray(LEGACY_REST_Q[p]!).invert().multiply(w) : w] as const;
 }));
+// Spine-chain joints whose engine bend is damped on the XP rig (see spineF): the engine's
+// bend amplitudes assume the legacy spine segment lengths and pinch the XP waist.
+const SPINE_DAMP = new Set(['pelvis', 'spine', 'chest']);
 const STEP = 1 / 120, V = () => new T.Vector3(), Qn = () => new T.Quaternion();
 
 interface Chain { bones: T.Bone[]; rest: T.Vector3[]; len: number[]; dir: T.Vector3[]; p: T.Vector3[]; o: T.Vector3[] }
@@ -106,6 +109,7 @@ export class AvatarRig {
   private restQ = new Map<string, T.Quaternion>(); private restQInv = new Map<string, T.Quaternion>();
   private deltaQ = new Map<string, T.Quaternion>(); private driven: T.Bone[] = [];
   private legW = new Map<string, T.Quaternion>(); private headOff = new T.Vector3(0, .08, .05);
+  private spineF = 1; // XP spine-bend damp factor (1 = engine as-is); see constructor
   /** Height of the furniture under a point, or -1 when there is none. Set by the scene; braids rest on it. */
   surface: ((x: number, z: number) => number) | null = null; frontEdge = -.16;
   private constructor(readonly scene: T.Object3D) {
@@ -150,6 +154,11 @@ export class AvatarRig {
       console.info(`[edna] model eye-ankle span ${span.toFixed(3)}m (${bot[0]} ${bot[1].toFixed(2)} … ${top[0]} ${top[1].toFixed(2)}; legacy ${LEGACY_HEIGHT}m) — group scale ${s.toFixed(3)}${noScale ? ' (noscale)' : ''}`);
     }
     const headInv = this.restQInv.get('head'); if (headInv) this.headOff.applyQuaternion(headInv);
+    // Spine damp: ?spine=<0..1> overrides; XP rigs default to 0.75, legacy tiers stay 1.
+    let spineParam: number | null = null;
+    try { const v = new URLSearchParams(location.search).get('spine'); if (v !== null) spineParam = parseFloat(v); } catch { /* tests */ }
+    this.spineF = spineParam !== null && Number.isFinite(spineParam) ? T.MathUtils.clamp(spineParam, 0, 1) : XP_MODEL ? .75 : 1;
+    if (this.spineF !== 1) console.info(`[edna] XP spine bend factor ${this.spineF} (?spine=0..1 to override)`);
     this.pelvisRest.copy(this.bones.get('pelvis')!.position); this.group.updateMatrixWorld(true);
     for (const s of ['R', 'L']) {
       // Discover the chain (sorted by numeric suffix) instead of assuming 12
@@ -187,7 +196,9 @@ export class AvatarRig {
     for (const n of LEGACY_ORDER) {
       const par = LEGACY_PARENT[n], w = this.legW.get(n)!;
       if (par && this.legW.has(par)) w.copy(this.legW.get(par)!); else if (par && LEGACY_REST_Q[par]) w.fromArray(LEGACY_REST_Q[par]); else w.identity();
-      const dq = p.joints.get(n); w.multiply(dq ? this.q1.fromArray(dq) : LEGACY_LOCAL.get(n)!);
+      const dq = p.joints.get(n);
+      if (dq) { const local = this.q1.fromArray(dq); if (this.spineF < 1 && SPINE_DAMP.has(n)) local.slerp(LEGACY_LOCAL.get(n)!, 1 - this.spineF); w.multiply(local); }
+      else w.multiply(LEGACY_LOCAL.get(n)!);
     }
     for (const b of this.driven) {
       const pw = b.parent ? b.parent.getWorldQuaternion(this.q1) : this.q1.identity();
