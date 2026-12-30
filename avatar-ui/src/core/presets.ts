@@ -6,12 +6,12 @@ export interface EmotionPreset { face: Morphs; body: Record<string, V3>; energy:
 /** Full-strength presets; intensity scales them. Lip shapes are kept small so speech stays readable. */
 export const EMOTION: Record<Emotion, EmotionPreset> = {
   neutral: { face: {}, body: {}, energy: 1 },
-  happy: { face: { ...b('mouthSmile', .62), ...b('cheekSquint', .5), ...b('eyeSquint', .28), browInnerUp: .12, ...b('browOuterUp', .15) }, body: { chest: [-3, 0, 0], head: [-2, 0, 4] }, energy: 1.15 },
-  sad: { face: { browInnerUp: .95, ...b('mouthFrown', .6), ...b('eyeSquint', .22), ...b('eyeLookDown', .15), mouthShrugLower: .25 }, body: { spine: [4, 0, 0], chest: [6, 0, 0], neck: [6, 0, 0], head: [5, 0, -4], shoulder_R: [0, 0, 5], shoulder_L: [0, 0, -5] }, energy: .6 },
-  excited: { face: { ...b('eyeWide', .7), ...b('browOuterUp', .7), browInnerUp: .45, ...b('mouthSmile', .75), ...b('cheekSquint', .3), jawOpen: .07 }, body: { spine: [2, 0, 0], chest: [-5, 0, 0], head: [-3, 0, 2], shoulder_R: [0, 0, -3], shoulder_L: [0, 0, 3] }, energy: 1.6 },
-  angry: { face: { ...b('browDown', .95), ...b('eyeSquint', .4), ...b('noseSneer', .5), ...b('mouthPress', .4), ...b('mouthFrown', .35), jawForward: .3 }, body: { spine: [3, 0, 0], chest: [2, 0, 0], neck: [5, 0, 0], head: [4, 0, 0], shoulder_R: [0, 0, -5], shoulder_L: [0, 0, 5] }, energy: 1.25 },
-  confused: { face: { browDownR: .6, browOuterUpL: .85, browInnerUp: .3, eyeSquintR: .35, mouthLeft: .3, mouthPucker: .18, mouthFrownL: .25 }, body: { neck: [0, 0, 5], head: [1, 6, 11] }, energy: .9 },
-  laughing: { face: { ...b('mouthSmile', .95), ...b('cheekSquint', .9), ...b('eyeSquint', .75), ...b('eyeBlink', .3), jawOpen: .3, browInnerUp: .35, ...b('browOuterUp', .3) }, body: { spine: [3, 0, 0], chest: [-4, 0, 0], head: [-6, 0, 5] }, energy: 1.7 },
+  happy: { face: { ...b('mouthSmile', .62), ...b('cheekSquint', .5), ...b('eyeSquint', .28), browInnerUp: .12, ...b('browOuterUp', .15), emo_happy: .85 }, body: { chest: [-3, 0, 0], head: [-2, 0, 4] }, energy: 1.15 },
+  sad: { face: { browInnerUp: .95, ...b('mouthFrown', .6), ...b('eyeSquint', .22), ...b('eyeLookDown', .15), mouthShrugLower: .25, emo_sad: .85 }, body: { spine: [4, 0, 0], chest: [6, 0, 0], neck: [6, 0, 0], head: [5, 0, -4], shoulder_R: [0, 0, 5], shoulder_L: [0, 0, -5] }, energy: .6 },
+  excited: { face: { ...b('eyeWide', .7), ...b('browOuterUp', .7), browInnerUp: .45, ...b('mouthSmile', .75), ...b('cheekSquint', .3), jawOpen: .07, emo_happy: .55, emo_surprised: .45 }, body: { spine: [2, 0, 0], chest: [-5, 0, 0], head: [-3, 0, 2], shoulder_R: [0, 0, -3], shoulder_L: [0, 0, 3] }, energy: 1.6 },
+  angry: { face: { ...b('browDown', .95), ...b('eyeSquint', .4), ...b('noseSneer', .5), ...b('mouthPress', .4), ...b('mouthFrown', .35), jawForward: .3, emo_angry: .85 }, body: { spine: [3, 0, 0], chest: [2, 0, 0], neck: [5, 0, 0], head: [4, 0, 0], shoulder_R: [0, 0, -5], shoulder_L: [0, 0, 5] }, energy: 1.25 },
+  confused: { face: { browDownR: .6, browOuterUpL: .85, browInnerUp: .3, eyeSquintR: .35, mouthLeft: .3, mouthPucker: .18, mouthFrownL: .25, emo_curious: .8 }, body: { neck: [0, 0, 5], head: [1, 6, 11] }, energy: .9 },
+  laughing: { face: { ...b('mouthSmile', .95), ...b('cheekSquint', .9), ...b('eyeSquint', .75), ...b('eyeBlink', .3), jawOpen: .3, browInnerUp: .35, ...b('browOuterUp', .3), emo_happy: 1 }, body: { spine: [3, 0, 0], chest: [-4, 0, 0], head: [-6, 0, 5] }, energy: 1.7 },
 };
 
 export type Hand = 'relaxed' | 'open' | 'flat' | 'fist' | 'point' | 'pinch' | 'three' | 'grip';

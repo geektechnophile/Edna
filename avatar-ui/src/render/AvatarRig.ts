@@ -1,17 +1,14 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { PoseOut } from '../core/engine';
+import { XP_MODEL } from './xpModel';
 
 export type Quality = 'high' | 'medium' | 'low';
 // Legacy decimated tiers (default). The XP-rig export (tools/jinx-rig-audit) is a
 // single full-res tier, opt-in via ?xp URL param or VITE_XP_MODEL=1; the file must
 // exist at models/jinx-xp-full.glb (Stage3D falls back to LEGACY_MODEL on load error).
 export const LEGACY_MODEL: Record<Quality, string> = { high: 'models/jinx-full.glb', medium: 'models/jinx-medium.glb', low: 'models/jinx-low.glb' };
-const xpEnabled = (): boolean => {
-  try { if (new URLSearchParams(location.search).has('xp')) return true; } catch { /* non-browser (tests) */ }
-  return import.meta.env?.VITE_XP_MODEL === '1';
-};
-export const XP_MODEL = xpEnabled();
+// XP_MODEL (opt-in XP rig flag) is defined in ./xpModel, shared with the UI.
 export const MODEL: Record<Quality, string> = XP_MODEL
   ? { high: 'models/jinx-xp-full.glb', medium: 'models/jinx-xp-full.glb', low: 'models/jinx-xp-full.glb' }
   : LEGACY_MODEL;

@@ -1,4 +1,4 @@
-import type { AvatarBackend, Conversation, Emotion, Link, Posture, ServerEvent, SpeechSegment } from './protocol';
+import type { AvatarBackend, Conversation, Emotion, Gesture, Link, Posture, ServerEvent, SpeechSegment } from './protocol';
 import { AvatarEngine, type PoseOut } from './engine';
 import { EventGate } from './eventGate';
 import { GESTURE } from './presets';
@@ -59,6 +59,22 @@ export class AvatarController {
     if (!this.busy) return; const r = this.playing?.replyId ?? this.queue[0]?.replyId; for (const s of this.queue) this.dead.add(s.replyId); if (r) this.dead.add(r);
     this.halt(); this.backend.send({ type: 'cancel', reason }); this.engine.relax(); this.engine.setEmotion('neutral', 0);
     this.patch({ emotion: 'neutral', messages: r ? this.view.messages.map(m => m.replyId === r ? { ...m, stopped: true } : m) : this.view.messages }); this.go('idle');
+  }
+  /** UI-driven posture (position chips): routes through the engine; the view updates via onPosture. */
+  showPosture(p: Posture) { this.engine.setPosture(p); }
+  /** UI-driven one-shot gesture (e.g. wave). */
+  playGesture(g: Gesture) { this.engine.play(g); }
+  /**
+   * UI-driven expression: an engine emotion preset (body language + legacy morphs) plus an
+   * `emo_<name>` morph override for expressions only the XP rig carries (smirk, serious,
+   * surprised, curious). Rigs without that morph simply ignore the name, so this is safe
+   * on the legacy tiers too.
+   */
+  showExpression(name: string) {
+    const preset: Record<string, Emotion> = { happy: 'happy', laughing: 'laughing', excited: 'excited', sad: 'sad', angry: 'angry', confused: 'confused', curious: 'confused', surprised: 'excited', smirk: 'happy', serious: 'neutral', neutral: 'neutral' };
+    const e = preset[name] ?? 'neutral';
+    this.engine.setEmotion(e, .85); this.patch({ emotion: e });
+    this.engine.overrides.morphs = name === 'neutral' ? {} : { [`emo_${name}`]: .9 };
   }
   setSettings(s: Partial<Settings>) { const n = { ...this.view.settings, ...s }; this.store.set('avatar.settings', JSON.stringify(n)); if (!n.keepHistory) this.store.remove(HISTORY); this.applySettings(n); this.patch({ settings: n }); }
   private applySettings(s: Settings) { this.engine.motion = MOTION[s.motion]; this.engine.emotionScale = s.emotion; this.player.setVolume(s.muted ? 0 : s.volume); }

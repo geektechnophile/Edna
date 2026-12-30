@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { AvatarRig } from '../src/render/AvatarRig';
 import type { PoseOut } from '../src/core/engine';
 import type { Q } from '../src/core/math';
+import { AvatarEngine } from '../src/core/engine';
+import { EMOTION } from '../src/core/presets';
 
 // Synthetic skeleton with deliberately non-identity rest frames (like the Rigify XP
 // export): head and upper arms carry a 90-degree Z rest rotation, where the legacy
@@ -81,5 +83,25 @@ describe('AvatarRig rest-frame retargeting', () => {
     (globalThis as { location?: unknown }).location = { search: '?xp&noscale' };
     try { expect(makeRig(fakeScene(2).scene).group.scale.x).toBe(1); }
     finally { delete (globalThis as { location?: unknown }).location; }
+  });
+});
+
+describe('XP expression morphs in engine presets', () => {
+  const run = (e: AvatarEngine) => { let p!: PoseOut; for (let i = 0; i < 120; i++) p = e.update(1 / 60, { camera: [0, 1.25, 3], speech: null, userLevel: null }); return p; };
+  it('presets carry emo_* weights (rigs without those morphs ignore them)', () => {
+    expect(EMOTION.happy.face.emo_happy).toBeGreaterThan(0);
+    expect(EMOTION.sad.face.emo_sad).toBeGreaterThan(0);
+    expect(EMOTION.angry.face.emo_angry).toBeGreaterThan(0);
+    expect(EMOTION.confused.face.emo_curious).toBeGreaterThan(0);
+    expect(EMOTION.laughing.face.emo_happy).toBeGreaterThan(0);
+    expect(EMOTION.excited.face.emo_surprised).toBeGreaterThan(0);
+  });
+  it('engine emotion drives emo_happy into PoseOut morphs', () => {
+    const e = new AvatarEngine(3); e.setEmotion('happy', 1);
+    expect(run(e).morphs.emo_happy ?? 0).toBeGreaterThan(.5);
+  });
+  it('overrides.morphs (UI chip path, e.g. smirk) lands in PoseOut', () => {
+    const e = new AvatarEngine(3); e.overrides.morphs = { emo_smirk: .9 };
+    expect(run(e).morphs.emo_smirk ?? 0).toBeCloseTo(.9);
   });
 });

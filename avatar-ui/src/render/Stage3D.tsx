@@ -3,7 +3,8 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as T from 'three';
 import type { AvatarController } from '../core/controller';
 import { damp } from '../core/math';
-import { AvatarRig, LEGACY_MODEL, MODEL, XP_MODEL, type Quality } from './AvatarRig';
+import { AvatarRig, LEGACY_MODEL, MODEL, type Quality } from './AvatarRig';
+import { XP_MODEL } from './xpModel';
 import { BACKDROP, cameraFor, loungeTop, Workshop, type Shot } from './Workshop';
 
 export interface StageStats { fps: number; low: number; quality: Quality; triangles: number; drawCalls: number; loadMs: number }
