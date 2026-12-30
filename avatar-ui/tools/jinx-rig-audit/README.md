@@ -228,6 +228,29 @@ couples jaw); `duration_sec` → beat length for hold/return blending.
    gesture layer. The blend's Punch/Two_Fingers hand shapes (baked as
    `act_*` keys via `--bake-actions`) are a starting point for hand poses.
 
+## Optional: anthropometric realistic base (Anny / MPFB 2)
+
+The XP rig is stylized geometry — do not fit real-world garment
+measurements onto it. If physically realistic proportions are ever
+required, generate a female base with a parametric addon (MPFB 2 needs
+Blender 4.2+; Anny works on 4.0) in A-pose, save it as its **own** blend,
+then run `anthropometric_fit.py` on that copy: it scales floor-to-crown
+to the target height (feet at Z=0), reshapes bust/waist/hip bands to
+target circumferences with smooth falloff, and verifies with
+cross-section slices (printed table + `<out>-verification.json`).
+Defaults: H=152.4 cm, bust 91.44, waist 50.8, hip 66.04 cm — note
+waist/hip are extreme percentiles for this stature and the script warns
+about plausibility. Secondary dimensions are labelled anthropometric
+*reference* estimates (stature-scaled, ±~5%), never citations. The
+original rig is never overwritten (`--out` must differ from the input).
+Afterwards run the normal audit → bone-mapping → export pipeline on the
+fitted blend; the runtime retargeting already handles a new Rigify-style
+rest frame.
+
+```bash
+blender --background EdnaBase_Female.blend --python ../jinx-rig-audit/anthropometric_fit.py -- --out EdnaBase_Female_FITTED.blend
+```
+
 Safety rules: work only on copies of the blend; scripts never save it;
 commit only the audit/export code + resulting GLBs (never the 279 MB
 source), and keep the current rigged GLB until step 6 passes.
