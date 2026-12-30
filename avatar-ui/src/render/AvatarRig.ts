@@ -77,6 +77,7 @@ const LEGACY_REST_Q: Record<string, [number, number, number, number]> = {
   upperarm_R: [0.0000,0.0000,0.0000,1.0000], wrist_L: [0.0000,0.0000,0.0000,1.0000], wrist_R: [0.0000,0.0000,0.0000,1.0000],
 };
 const LEGACY_HEIGHT = 1.3452; // eye-to-ankle span of jinx-full.glb at rest (m): eyes y=1.4867, ankles y=0.1415
+const LEGACY_PELVIS_Y = .9092; // legacy pelvis world height at rest (m); engine pelvis offsets are relative to this
 // Parents-first order of the legacy joints, and each joint's rest LOCAL quaternion
 // (world parent inverse * world), for FK of the engine pose over the legacy hierarchy.
 const LEGACY_ORDER: string[] = (() => {
@@ -110,6 +111,7 @@ export class AvatarRig {
   private restQ = new Map<string, T.Quaternion>(); private restQInv = new Map<string, T.Quaternion>();
   private deltaQ = new Map<string, T.Quaternion>(); private driven: T.Bone[] = [];
   private legW = new Map<string, T.Quaternion>(); private headOff = new T.Vector3(0, .08, .05);
+  private pelvisY0 = LEGACY_PELVIS_Y; private groupScale = 1; private pdir = V();
   private spineF = 1; // XP spine-bend damp factor (1 = engine as-is); see constructor
   /** Height of the furniture under a point, or -1 when there is none. Set by the scene; braids rest on it. */
   surface: ((x: number, z: number) => number) | null = null; frontEdge = -.16;
@@ -153,6 +155,8 @@ export class AvatarRig {
       const span = top[1] - bot[1];
       let noScale = false; try { noScale = new URLSearchParams(location.search).has('noscale'); } catch { /* tests */ }
       const s = noScale || span <= 0 ? 1 : T.MathUtils.clamp(LEGACY_HEIGHT / span, .6, 1.6);
+      this.groupScale = s;
+      this.pelvisY0 = this.bones.get('pelvis')?.getWorldPosition(V()).y ?? LEGACY_PELVIS_Y; // pre-scale world height (group scale still 1 here)
       this.group.scale.setScalar(s);
       console.info(`[edna] model eye-ankle span ${span.toFixed(3)}m (${bot[0]} ${bot[1].toFixed(2)} … ${top[0]} ${top[1].toFixed(2)}; legacy ${LEGACY_HEIGHT}m) — group scale ${s.toFixed(3)}${noScale ? ' (noscale)' : ''}`);
     }
@@ -190,7 +194,12 @@ export class AvatarRig {
   apply(p: PoseOut) {
     this.group.position.fromArray(p.rootPos); this.group.quaternion.fromArray(p.rootQ);
     if (this.turn) { this.q1.setFromAxisAngle(UP, this.turn); this.group.quaternion.premultiply(this.q1); }
-    this.bones.get('pelvis')!.position.copy(this.pelvisRest).add(this.t1.fromArray(p.pelvis));
+    const pelvisBone = this.bones.get('pelvis')!;
+    pelvisBone.position.copy(this.pelvisRest).add(this.t1.fromArray(p.pelvis));
+    // Engine pelvis offsets are relative to LEGACY_PELVIS_Y: re-derive local Y so the
+    // WORLD pelvis height hits the legacy target on any rig/scale (exact identity when
+    // legacy: pelvisY0 == LEGACY_PELVIS_Y and groupScale == 1). Fixes bench/bed contact.
+    pelvisBone.position.y += ((LEGACY_PELVIS_Y + p.pelvis[1]!) - this.groupScale * this.pelvisY0) / this.groupScale - p.pelvis[1]!;
     // Retarget engine quaternions (authored for the legacy skeleton, whose rest frames
     // are world-aligned) onto this model's rest frames: FK the pose over the legacy
     // hierarchy (rest locals where undriven) to legacy world orientations, then place
@@ -239,7 +248,16 @@ export class AvatarRig {
       }
       if (!enabled) this.resetChain(c, anchor, hq);
       const parentQ = this.q3.copy(hq);
-      c.bones.forEach((b, i) => { this.t1.copy(c.p[i + 1]!).sub(c.p[i]!).normalize(); this.t2.copy(c.dir[i]!).applyQuaternion(hqRel); const w = this.q2.setFromUnitVectors(this.t2, this.t1).multiply(hqRel).multiply(this.restQ.get(b.name)!); b.quaternion.copy(parentQ).invert().multiply(w); parentQ.copy(w); });
+      // Parallel transport along the chain: segment 0 anchors to the head-rest frame,
+      // later segments rotate by the direction change only — no independent per-segment
+      // twist (which corkscrewed XP braids into flat ribbons in lying/sitting poses).
+      let prevDir: T.Vector3 | null = null;
+      c.bones.forEach((b, i) => {
+        this.t1.copy(c.p[i + 1]!).sub(c.p[i]!).normalize();
+        const w = prevDir ? this.q2.setFromUnitVectors(prevDir, this.t1).multiply(parentQ)
+          : this.q2.setFromUnitVectors(this.t2.copy(c.dir[i]!).applyQuaternion(hqRel), this.t1).multiply(hqRel).multiply(this.restQ.get(b.name)!);
+        b.quaternion.copy(parentQ).invert().multiply(w); parentQ.copy(w); prevDir = (prevDir ?? this.pdir).copy(this.t1);
+      });
     }
     if (this.fringe.length && dt > 0) {
       const d = this.lastHead.clone().invert().multiply(hq), s = this.fr, k = Math.min(dt, .033); this.lastHead.copy(hq); const ax = d.x * 2 / k, az = d.z * 2 / k + d.y * 1.2 / k;

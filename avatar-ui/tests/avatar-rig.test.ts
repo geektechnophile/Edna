@@ -44,8 +44,8 @@ function fakeScene(scaleY = 1) {
   return { scene, head, uaL, faL };
 }
 const makeRig = (scene: T.Object3D) => new (AvatarRig as unknown as new (s: T.Object3D) => AvatarRig)(scene);
-const pose = (joints: Record<string, T.Quaternion> = {}): PoseOut => ({
-  rootPos: [0, 0, 0], rootQ: [0, 0, 0, 1], pelvis: [0, 0, 0],
+const pose = (joints: Record<string, T.Quaternion> = {}, pelvis: [number, number, number] = [0, 0, 0]): PoseOut => ({
+  rootPos: [0, 0, 0], rootQ: [0, 0, 0, 1], pelvis,
   joints: new Map<string, Q>(Object.entries(joints).map(([k, q]): [string, Q] => [k, [q.x, q.y, q.z, q.w]])),
   morphs: {}, dent: 0, lounge: 0, crate: 0, floorSpeed: 0, heading: 0, speechMouth: 0,
 });
@@ -139,5 +139,22 @@ describe('cursor turntable yaw', () => {
     rig.apply(pose());
     const expected = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2);
     expect(rig.group.quaternion.angleTo(expected)).toBeLessThan(1e-4);
+  });
+});
+
+describe('pelvis world-height correction', () => {
+  it('world pelvis height matches legacy target on a differently-scaled rig', () => {
+    const rig = makeRig(fakeScene(2).scene); // pelvis rest world Y = 1.8 pre-scale, group scale clamped 0.6
+    rig.apply(pose({}, [0, -.1, 0]));        // engine offset: target world Y = 0.9092 - 0.1
+    rig.group.updateMatrixWorld(true);
+    const y = rig.bones.get('pelvis')!.getWorldPosition(new T.Vector3()).y;
+    expect(Math.abs(y - .8092)).toBeLessThan(.01);
+  });
+  it('holds at unit fixture scale too (world target, not local offset)', () => {
+    const rig = makeRig(fakeScene(1).scene);
+    rig.apply(pose({}, [0, -.05, 0]));
+    rig.group.updateMatrixWorld(true);
+    const y = rig.bones.get('pelvis')!.getWorldPosition(new T.Vector3()).y;
+    expect(Math.abs(y - .8592)).toBeLessThan(.01);
   });
 });
