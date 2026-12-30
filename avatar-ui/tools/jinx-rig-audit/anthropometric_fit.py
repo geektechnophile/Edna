@@ -150,13 +150,48 @@ def smoothstep(a, b, x):
 
 
 # --- Blender-side measuring ---------------------------------------------------
-def evaluated_world_verts(obj, depsgraph):
-    ev = obj.evaluated_get(depsgraph)
-    me = ev.to_mesh()
+def mask_excluded_faces(obj):
+    """Polygon indices hidden by the object's MASK modifier (or empty set).
+
+    Blender semantics (approx.): a face is hidden when all its vertices are
+    in the mask vertex group (inverted when mod.invert). MPFB uses this to
+    hide helper geometry; the base mesh itself is what we reshape/measure.
+    """
+    mod = next((m for m in obj.modifiers if m.type == 'MASK'), None)
+    if mod is None or not mod.vertex_group:
+        return set()
+    vg = obj.vertex_groups.get(mod.vertex_group)
+    if vg is None:
+        return set()
+    masked = set()
+    for v in obj.data.vertices:
+        for g in v.groups:
+            if g.group == vg.index and g.weight > 0.0:
+                masked.add(v.index)
+                break
+    excluded = set()
+    for p in obj.data.polygons:
+        inside = sum(1 for i in p.vertices if i in masked)
+        hidden = (inside == 0) if mod.invert else (inside == len(p.vertices))
+        if hidden:
+            excluded.add(p.index)
+    return excluded
+
+
+def evaluated_world_verts(obj, depsgraph=None):
+    """Base-mesh vertices/polygons in world space (MASK-filtered faces).
+
+    Deliberately NOT the depsgraph evaluated copy: in background mode the
+    COW evaluated mesh did not reflect direct vertex edits made by
+    global_scale_to_height/reshape_band (measurements stayed frozen at the
+    pre-fit values). At rest pose the Armature modifier is the identity, so
+    base mesh (what we edit) is the correct thing to measure.
+    """
+    me = obj.data
     mw = obj.matrix_world
     verts = [mw @ v.co for v in me.vertices]
-    polys = [[verts[i] for i in p.vertices] for p in me.polygons]
-    ev.to_mesh_clear()
+    excluded = mask_excluded_faces(obj)
+    polys = [[verts[i] for i in p.vertices] for p in me.polygons if p.index not in excluded]
     return verts, polys
 
 
@@ -186,6 +221,38 @@ def axis_at(verts, z, tol=0.04):
     return (xs[len(xs) // 2], ys[len(ys) // 2])
 
 
+def angular_torso_perimeter(loop, axis, bins=72):
+    """Perimeter of the min-radius-per-angle reconstruction of a loop.
+
+    At bust height in A-pose the plane section merges torso + arm roots
+    into one loop whose raw perimeter is inflated by the arm excursions.
+    Taking the smallest radius in each angular bin around the body axis
+    reconstructs the torso outline (arm excursions lie farther out).
+    """
+    per_bin = {}
+    for (x, y) in loop:
+        dx, dy = x - axis[0], y - axis[1]
+        r = math.hypot(dx, dy)
+        if r <= 1e-9:
+            continue
+        b = int(((math.atan2(dy, dx) + math.pi) / (2 * math.pi)) * bins) % bins
+        if b not in per_bin or r < per_bin[b][0]:
+            per_bin[b] = (r, (x, y))
+    pts = [per_bin[b][1] for b in sorted(per_bin)]
+    if len(pts) < 8:
+        return loop_perimeter(loop)
+    return loop_perimeter(pts)
+
+
+def torso_perimeter(loop, axis):
+    """True loop perimeter, unless the loop bulges past torso radius
+    (merged arm roots), in which case the angular reconstruction."""
+    max_r = max((math.hypot(x - axis[0], y - axis[1]) for x, y in loop), default=0.0)
+    if max_r <= 0.30:
+        return loop_perimeter(loop)
+    return angular_torso_perimeter(loop, axis)
+
+
 def torso_loop(loops, axis, max_dist=0.25):
     """Largest-perimeter loop whose centroid is near the body axis (drops arm loops)."""
     best = None
@@ -193,7 +260,7 @@ def torso_loop(loops, axis, max_dist=0.25):
         c = loop_centroid(loop)
         if math.hypot(c[0] - axis[0], c[1] - axis[1]) > max_dist:
             continue
-        p = loop_perimeter(loop)
+        p = torso_perimeter(loop, axis)
         if best is None or p > best[0]:
             best = (p, loop, c)
     return best  # (perimeter_m, loop, centroid) or None
@@ -355,16 +422,27 @@ def build_report(obj, arm, depsgraph, targets_cm):
             a, b = find_bone(arm, a_subs), find_bone(arm, b_subs)
             return joint_distance(arm, a, b) * 100 if a and b else None
 
+        def jd_valid(a_subs, b_subs, lo_cm, hi_cm):
+            """Distance only if in a plausible range — a wrong bone pair
+            (e.g. clavicle heads ~4 cm apart) must read REFERENCE ONLY,
+            never a fabricated-looking number."""
+            v = jd(a_subs, b_subs)
+            return v if (v is not None and lo_cm <= v <= hi_cm) else None
+
+        # Biacromial ≈ distance between upper-arm (shoulder joint) heads.
         add("Shoulder width, biacromial (ref)", SECONDARY_REFERENCE_CM["shoulder_biacromial_breadth"],
-            jd([["acromion", "l"]], [["acromion", "r"]]) or jd([["clavicle", "l"]], [["clavicle", "r"]]),
+            jd_valid([["upperarm", "l"]], [["upperarm", "r"]], 20, 45)
+            or jd_valid([["acromion", "l"]], [["acromion", "r"]], 20, 45),
             tag="secondary")
         add("Upper arm length (ref)", SECONDARY_REFERENCE_CM["upper_arm_length"],
-            jd([["upper", "arm", "l"]], [["forearm", "l"]]), tag="secondary")
+            jd_valid([["upperarm", "l"]], [["forearm", "l"]], 18, 38)
+            or jd_valid([["upper_arm", "l"]], [["forearm", "l"]], 18, 38), tag="secondary")
         add("Forearm length (ref)", SECONDARY_REFERENCE_CM["forearm_length"],
-            jd([["forearm", "l"]], [["wrist", "l"]]), tag="secondary")
-        thigh = jd([["thigh", "l"]], [["shin", "l"]])
-        shin = jd([["shin", "l"]], [["ankle", "l"]]) or jd([["shin", "l"]], [["foot", "l"]])
-        if thigh and shin:
+            jd_valid([["forearm", "l"]], [["wrist", "l"]], 15, 35), tag="secondary")
+        thigh = jd_valid([["thigh", "l"]], [["shin", "l"]], 30, 55)
+        shin = (jd_valid([["shin", "l"]], [["ankle", "l"]], 25, 50)
+                or jd_valid([["shin", "l"]], [["foot", "l"]], 25, 50))
+        if thigh and shin and 55 <= thigh + shin <= 85:
             add("Inseam, joint-chain approx (ref)", SECONDARY_REFERENCE_CM["inseam"],
                 thigh + shin, tag="secondary")
         else:
@@ -444,7 +522,8 @@ def main() -> int:
     print(f"[fit] target={obj.name!r} armature={arm.name if arm else None!r} unit_scale={us.scale_length}")
     if any(m.type != 'ARMATURE' for m in obj.modifiers):
         print(f"[fit] NOTE target has non-Armature modifiers {[m.type for m in obj.modifiers]}: "
-              "measurements use the evaluated mesh; reshaping edits the base mesh (apply those modifiers first for exactness).")
+              "measurements read the base mesh directly (rest pose; MASK-filtered faces excluded), "
+              "which is exactly the data being reshaped.")
 
     # Plausibility flags on the primary spec itself.
     H = args.height_cm
