@@ -26,6 +26,15 @@ HERE = Path(__file__).resolve().parent
 OUT_DIR = HERE / "out"
 TARGET, MAX = 2400, 4000
 EMBED_MODEL = os.environ.get("CORPUS_EMBED_MODEL", "BAAI/bge-m3")
+# Ingestion is a background/batch job and BGE-M3 on an 8GB GPU can OOM when
+# other local apps (Ollama, browsers, IDEs) also hold VRAM. Default to CPU
+# for reliability; set CORPUS_EMBED_DEVICE=cuda and a small
+# CORPUS_EMBED_BATCH_SIZE (e.g. 2-4) on a free GPU for speed.
+EMBED_DEVICE = os.environ.get("CORPUS_EMBED_DEVICE", "cpu")
+try:
+    EMBED_BATCH_SIZE = max(1, int(os.environ.get("CORPUS_EMBED_BATCH_SIZE", "4")))
+except ValueError:
+    EMBED_BATCH_SIZE = 4
 DIM = 1024
 
 log = logging.getLogger(__name__)
@@ -88,21 +97,53 @@ def chunk_extract(ext, slug: str) -> list:
 _model = None
 
 
+def _load_embedder(device=None):
+    from sentence_transformers import SentenceTransformer
+
+    device = EMBED_DEVICE if device is None else device
+    log.info("loading embedding model %s on device=%s batch_size=%d",
+             EMBED_MODEL, device, EMBED_BATCH_SIZE)
+    return SentenceTransformer(EMBED_MODEL, device=device or None)
+
+
 def embed_texts(texts: list) -> list:
     """Return list of 1024-dim vectors, or None if model unavailable."""
     global _model
     if _model is None:
         try:
-            from sentence_transformers import SentenceTransformer
-            _model = SentenceTransformer(EMBED_MODEL)
+            _model = _load_embedder()
         except Exception as e:  # ImportError, offline download, OOM...
             log.warning("embedding model %s unavailable (%s) — chunks will "
                         "be stored without vectors", EMBED_MODEL, e)
             _model = False
     if _model is False:
         return None
-    vecs = _model.encode(texts, normalize_embeddings=True,
-                         show_progress_bar=False)
+    try:
+        vecs = _model.encode(texts, batch_size=EMBED_BATCH_SIZE,
+                             normalize_embeddings=True,
+                             show_progress_bar=False)
+    except Exception as e:
+        # A CUDA OOM (common when another local app also holds VRAM) should
+        # not lose the whole file: retry once with batch_size=1, moving to
+        # CPU first if the failed attempt was on another device.
+        is_oom = ("OutOfMemoryError" in type(e).__name__
+                  or "out of memory" in str(e).lower())
+        if not is_oom:
+            raise
+        log.warning("embedding ran out of memory on device=%s (%s); "
+                    "retrying with batch_size=1", EMBED_DEVICE, e)
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+        if EMBED_DEVICE != "cpu":
+            _model = _load_embedder("cpu")
+        vecs = _model.encode(texts, batch_size=1,
+                             normalize_embeddings=True,
+                             show_progress_bar=False)
     out = []
     for v in vecs:
         vec = [float(x) for x in v]

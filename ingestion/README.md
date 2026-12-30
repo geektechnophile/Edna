@@ -58,6 +58,12 @@ cannot be loaded, chunks are stored with NULL embeddings and the run
 logs a loud WARNING; add `--require-embeddings` to route such files to
 FAILED instead of completing them.
 
+Embedding runs on **CPU by default** (`CORPUS_EMBED_DEVICE=cpu`,
+`CORPUS_EMBED_BATCH_SIZE=4`) because BGE-M3 can OOM on small GPUs when other
+local apps hold VRAM. On a free GPU you can opt in with
+`CORPUS_EMBED_DEVICE=cuda CORPUS_EMBED_BATCH_SIZE=2`; an out-of-memory error
+is retried once with `batch_size=1` (on CPU if needed).
+
 ## Run it
 
 ```bash
