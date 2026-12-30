@@ -131,3 +131,13 @@ describe('XP spine damp (?spine=)', () => {
     });
   });
 });
+
+describe('cursor turntable yaw', () => {
+  it('apply() premultiplies the turntable yaw over the engine root rotation', () => {
+    const rig = makeRig(fakeScene().scene);
+    rig.turn = Math.PI / 2;
+    rig.apply(pose());
+    const expected = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2);
+    expect(rig.group.quaternion.angleTo(expected)).toBeLessThan(1e-4);
+  });
+});

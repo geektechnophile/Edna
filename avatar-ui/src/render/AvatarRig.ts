@@ -93,6 +93,7 @@ const LEGACY_LOCAL = new Map<string, T.Quaternion>(LEGACY_ORDER.map(n => {
 // bend amplitudes assume the legacy spine segment lengths and pinch the XP waist.
 const SPINE_DAMP = new Set(['pelvis', 'spine', 'chest']);
 const STEP = 1 / 120, V = () => new T.Vector3(), Qn = () => new T.Quaternion();
+const UP = new T.Vector3(0, 1, 0);
 
 interface Chain { bones: T.Bone[]; rest: T.Vector3[]; len: number[]; dir: T.Vector3[]; p: T.Vector3[]; o: T.Vector3[] }
 interface Ball { bone: T.Bone; off: T.Vector3; r: number; at: T.Vector3 }
@@ -112,6 +113,8 @@ export class AvatarRig {
   private spineF = 1; // XP spine-bend damp factor (1 = engine as-is); see constructor
   /** Height of the furniture under a point, or -1 when there is none. Set by the scene; braids rest on it. */
   surface: ((x: number, z: number) => number) | null = null; frontEdge = -.16;
+  /** Turntable yaw (radians) premultiplied over the engine root rotation; driven by the cursor in Stage3D. */
+  turn = 0;
   private constructor(readonly scene: T.Object3D) {
     this.group.add(scene);
     scene.traverse(o => {
@@ -186,6 +189,7 @@ export class AvatarRig {
   }
   apply(p: PoseOut) {
     this.group.position.fromArray(p.rootPos); this.group.quaternion.fromArray(p.rootQ);
+    if (this.turn) { this.q1.setFromAxisAngle(UP, this.turn); this.group.quaternion.premultiply(this.q1); }
     this.bones.get('pelvis')!.position.copy(this.pelvisRest).add(this.t1.fromArray(p.pelvis));
     // Retarget engine quaternions (authored for the legacy skeleton, whose rest frames
     // are world-aligned) onto this model's rest frames: FK the pose over the legacy
