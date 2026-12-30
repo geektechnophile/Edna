@@ -196,7 +196,16 @@ couples jaw); `duration_sec` → beat length for hold/return blending.
        --mapping ../jinx-rig-audit/bone-mapping.json --out jinx-xp-full.glb
    ```
    Sanity-open the GLB in a viewer (or Blender-import it): rest pose intact,
-   face mesh named `face` with morphs, braids hanging, ~37k tris.
+   face mesh named `face` with morphs, braids hanging, ~37k tris. Then run
+   the pure-python contract check (no Blender needed) and push its output
+   (or the GLB) back for verification:
+   `python3 ../jinx-rig-audit/validate_glb.py jinx-xp-full.glb`
+   (Expect: images ≥ 1 only if textures are packed — see probe step.
+   Hundreds of `invalid driver … bbone_easein/out` warnings during export
+   mean the Rigify add-on is disabled in your Blender preferences; enable it
+   (Preferences → Add-ons → Rigify) to silence them and to use the rig UI
+   panel. They do not affect the rest-pose GLB, but face-bake results should
+   be sanity-checked against the contact renders.)
    (For a quick *body-only* inspection you can export the unbaked copy the
    same way — it will warn about missing morphs, which is expected pre-bake.)
 5. **Tiers (optional now):** 36,798 tris already fits a single web tier;

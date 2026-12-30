@@ -29,7 +29,7 @@ from pathlib import Path
 REQUIRED_BONES = ["root", "pelvis", "spine", "chest", "neck", "head",
                   "upperarm_R", "upperarm_L", "forearm_R", "forearm_L", "wrist_R", "wrist_L",
                   "thigh_R", "thigh_L", "shin_R", "shin_L", "ankle_R", "ankle_L",
-                  "eye_R", "eye_L", "braid_R_01", "braid_L_12"]
+                  "eye_R", "eye_L", "braid_R_01", "braid_L_01"]
 REQUIRED_MORPHS = ["jawOpen", "eyeBlinkL", "eyeBlinkR", "mouthSmileL",
                    "mouthFunnel", "mouthPucker", "mouthRollLower", "browInnerUp"]
 
@@ -127,17 +127,19 @@ def flatten_def_hierarchy(bpy, arm) -> None:
 def rename_two_phase(rename: dict[str, str], apply_name, exists, label: str) -> list[str]:
     """Rename via temp names so swaps (L<->R mistakes) can't collide."""
     missing = []
+    found = 0
     for canon, src in rename.items():
-        if not src:
+        if not src or not exists(src):
             missing.append(canon)
     for canon, src in rename.items():
         if src and exists(src):
             apply_name(src, f"__xp_tmp_{canon}")
+            found += 1
     for canon, src in rename.items():
         if src and exists(f"__xp_tmp_{canon}"):
             apply_name(f"__xp_tmp_{canon}", canon)
-    print(f"[export] {label}: mapped {sum(1 for v in rename.values() if v)}"
-          f"{' MISSING: ' + ', '.join(missing) if missing else ''}")
+    print(f"[export] {label}: renamed {found}/{len(rename)}"
+          f"{' NOT FOUND: ' + ', '.join(missing) if missing else ''}")
     return missing
 
 
@@ -291,6 +293,7 @@ def main() -> int:
         "export_rest_position_armature": True, "export_yup": True,
         "export_apply": False, "export_morph": True,
         "export_animations": False, "export_skins": True,
+        "export_draco_mesh_compression": False,  # explicit: Ubuntu Blender may lack libdraco
         "export_def_bones": True,  # deform bones only: skip Rigify CTRL/cloth helper bones
     }
     try:
