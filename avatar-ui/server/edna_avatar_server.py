@@ -38,6 +38,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -64,6 +65,7 @@ def clean_for_speech(text: str) -> str:
     s = s.replace("**", "").replace("__", "").replace("`", "")
     s = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", s)              # headings
     s = re.sub(r"(?m)^\s*[-*+]\s+", "", s)                   # bullets
+    s = re.sub(r"(?m)^\s*\|[\s:|-]*\|\s*$", "", s)           # markdown table separator rows
     s = s.replace("|", ", ")                                 # tables -> commas (rough)
     return re.sub(r"\s+", " ", s).strip()
 
@@ -236,6 +238,86 @@ def decode_image(payload) -> bytes:
     return data
 
 
+IMAGE_GROUNDING_INSTRUCTION = (
+    "Answer ONLY from the evidence above. Do not invent measurements, sizes, "
+    "pattern pieces, components or validation verdicts that are not in the "
+    "evidence. If something is not visible or not verifiable from this image, "
+    "say so plainly and state what would be needed to check it (for example a "
+    "scale reference, a flat-lay photo straight-on, legible annotations, or "
+    "the DXF/SVG vector file for true geometric validation). When citing a "
+    "similar corpus image, quote its similarity score and treat scores below "
+    "~0.6 as weak/unverified matches, not identifications.")
+
+
+def _format_neighbours(rows: list) -> str:
+    lines = ["Most similar corpus images (CLIP cosine similarity; "
+             "below ~0.6 is a weak, unverified match):"]
+    for kind, fname, otext, caption, sim in rows:
+        desc = (otext or caption or "").strip().replace("\n", " ")[:220]
+        lines.append(f"- {fname or kind} (similarity {sim:.2f}) {desc}".strip())
+    if rows and max(r[4] for r in rows) < 0.6:
+        lines.append("(No close corpus match found — best similarity is low.)")
+    return "\n".join(lines)
+
+
+def _build_evidence(vlm_desc: str, ocr_text: str, neighbour_rows: list,
+                    corpus_ctx: str) -> str:
+    """Labelled evidence block(s) for an image answer. Pure (unit-tested)."""
+    blocks = []
+    if vlm_desc:
+        blocks.append("Visual description (vision model looking at the image):\n"
+                      + vlm_desc.strip()[:3000])
+    if ocr_text:
+        blocks.append("Text read from the image (OCR):\n" + ocr_text.strip()[:2500])
+    if neighbour_rows:
+        blocks.append(_format_neighbours(neighbour_rows))
+    if corpus_ctx:
+        blocks.append("Retrieved corpus context:\n" + corpus_ctx)
+    return "\n\n".join(blocks)
+
+
+def _vision_describe(data: bytes, question: str = "") -> str:
+    """Describe ONLY what's visible, via an Ollama vision model.
+
+    Returns '' when disabled (EDNA_VISION_MODEL=off) or unavailable
+    (model not pulled, Ollama down) — caller then relies on OCR+CLIP
+    evidence under the same grounding instruction.
+    """
+    model = os.environ.get("EDNA_VISION_MODEL", "llava").strip()
+    if model.lower() in ("", "off", "none", "0"):
+        return ""
+    host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    prompt = ("Inspect this garment/pattern image for a senior pattern maker. "
+              "Describe ONLY what is visibly present: the garment or pattern "
+              "pieces shown; every label, number, dimension annotation and "
+              "other text exactly as written; visible construction lines "
+              "(cut lines, fold/grainlines, seam-allowance lines, stitch "
+              "lines, notches, closures, elastic channels). Judge proportions "
+              "only qualitatively. Do NOT invent measurements, sizes or "
+              "features that are not visible. If detail is unclear, cropped "
+              "or illegible, say so explicitly. Finish with one line "
+              "starting 'Uncertainty:' listing what cannot be determined "
+              "from this image.")
+    if question:
+        prompt += (f"\nThe user's question is: {question}\nMake sure your "
+                   "description covers everything relevant to it.")
+    body = json.dumps({
+        "model": model, "stream": False, "options": {"temperature": 0.2},
+        "messages": [{"role": "user", "content": prompt,
+                      "images": [base64.b64encode(data).decode()]}],
+    }).encode()
+    req = urllib.request.Request(host + "/api/chat", data=body,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            return (json.loads(resp.read())["message"]["content"] or "").strip()
+    except Exception as e:
+        print(f"[edna-avatar] vision model '{model}' unavailable ({e!r}) — "
+              f"continuing without image description (pull it with: "
+              f"ollama pull {model})", file=sys.stderr, flush=True)
+        return ""
+
+
 def _visual_neighbours(data: bytes, clip_vec: list) -> list:
     """Nearest corpus visual assets by CLIP cosine (best-effort)."""
     import psycopg2
@@ -257,11 +339,15 @@ def _visual_neighbours(data: bytes, clip_vec: list) -> list:
 
 
 def _analyze_image_sync(data: bytes, question: str):
-    """OCR + CLIP neighbours + corpus retrieval -> (answer, lang).
+    """Vision description + OCR + CLIP neighbours + corpus retrieval.
 
-    Runs in a worker thread (sync DB/model calls). Raises RuntimeError
-    with a user-actionable message when the corpus is unavailable;
-    individual vision steps degrade to whichever succeed.
+    Two-stage: a vision model first describes ONLY what is visible in
+    the image; the persona LLM then answers from the labelled evidence
+    under a strict no-invention instruction. (Answering from
+    OCR+neighbours alone made the text model hallucinate validations
+    and measurements.) Runs in a worker thread; raises RuntimeError
+    when the corpus is unavailable, individual vision steps degrade
+    to whichever succeed.
     """
     if not os.environ.get("SUPABASE_DB_URL"):
         raise RuntimeError("SUPABASE_DB_URL is not set (Supabase -> Settings -> "
@@ -271,46 +357,41 @@ def _analyze_image_sync(data: bytes, question: str):
     except Exception as e:
         raise RuntimeError(f"corpus agent unavailable: {e}")
     lang = A.detect_lang(question or "")
-    blocks, ocr_text = [], ""
 
+    vlm_desc = _vision_describe(data, question or "")
+
+    ocr_text = ""
     try:  # OCR (needs tesseract binary / easyocr; skipped gracefully)
         import visuals as VX
         ocr = VX.run_ocr(data, VX.VisualOptions())
         ocr_text = (ocr.get("text") or "").strip()
-        if ocr_text:
-            blocks.append("Text read from the uploaded image (OCR):\n" + ocr_text[:2500])
     except Exception as e:
         print(f"[edna-avatar] image OCR unavailable: {e!r}", file=sys.stderr, flush=True)
 
+    neighbour_rows = []
     try:  # CLIP nearest neighbours in the visual corpus, if indexed
         import visuals as VX
         vec = VX.VisionEmbedder().embed(data)
         if vec:
-            rows = _visual_neighbours(data, vec)
-            if rows:
-                lines = ["Most visually similar corpus images:"]
-                for kind, fname, otext, caption, sim in rows:
-                    desc = (otext or caption or "").strip().replace("\n", " ")[:220]
-                    lines.append(f"- {fname or kind} (similarity {sim:.2f}) {desc}".strip())
-                blocks.append("\n".join(lines))
+            neighbour_rows = _visual_neighbours(data, vec)
     except Exception as e:
         print(f"[edna-avatar] image CLIP search unavailable: {e!r}",
               file=sys.stderr, flush=True)
 
-    combined = " ".join(p for p in [(question or "").strip(), ocr_text[:400]] if p) \
+    combined = " ".join(p for p in [(question or "").strip(), vlm_desc[:500],
+                                     ocr_text[:400]] if p) \
         or "garment image analysis"
     rows, lang = A.retrieve_rows(combined, lang=lang,
                                   k=int(os.environ.get("EDNA_RAG_K", "6")))
-    if rows:
-        ctx, _ = A.format_context(rows)
-        blocks.append("Retrieved corpus context:\n" + ctx)
-    if not blocks:
-        raise RuntimeError("no readable text or matching corpus context was "
-                           "found for that image")
+    corpus_ctx = A.format_context(rows)[0] if rows else ""
+    evidence = _build_evidence(vlm_desc, ocr_text, neighbour_rows, corpus_ctx)
+    if not evidence:
+        raise RuntimeError("no image description, readable text or matching "
+                           "corpus context was found for that image")
     q = (question or "").strip() or (
         "Analyse this image: describe what it shows — garment, pattern "
         "pieces, labels or measurements — and relate it to the corpus guidance.")
-    return A.ollama_chat(q, "\n\n".join(blocks)), lang
+    return A.ollama_chat(f"{q}\n\n{IMAGE_GROUNDING_INSTRUCTION}", evidence), lang
 
 
 class Connection:

@@ -134,17 +134,29 @@ seam allowance is shown?", "Which corpus doc covers this?"). The
 browser downscales it to a 1280px JPEG and sends it over the same
 WebSocket (`userImage`). The server then:
 
-1. OCRs the image (Tesseract, via the ingestion visual layer),
-2. embeds it with CLIP and finds the most similar already-indexed
-   corpus images (`garment_knowledge_visual_assets`),
-3. retrieves ordinary text chunks for your question + the OCR text,
-4. answers with the same persona, all of the above as context.
+1. has a **vision model describe only what's visible** in the image
+   (pieces, labels/numbers, construction lines, plus an explicit
+   uncertainty note) — set `EDNA_VISION_MODEL` to an Ollama vision
+   model you've pulled (`ollama pull llava`, or `qwen2.5-vl:7b` for
+   stronger diagram reading); `off` disables this step,
+2. OCRs the image (Tesseract, via the ingestion visual layer),
+3. embeds it with CLIP and finds the most similar already-indexed
+   corpus images (`garment_knowledge_visual_assets`, with scores),
+4. retrieves ordinary text chunks for your question + description +
+   OCR text,
+5. answers with the same persona under a strict grounding rule: only
+   claim measurements/features/verdicts present in that evidence,
+   otherwise say what's not visible or verifiable and what's needed
+   to check it (scale reference, flat-lay photo, or a DXF/SVG file —
+   precise geometric validation of vector patterns happens in the
+   ingestion pipeline's geometry layer, not from a photo).
 
 Uploads are analysed ephemerally (not stored). The first image
 analysis downloads the CLIP model (~600 MB; cached in the `hf-cache`
 Docker volume, or `~/.cache/huggingface` for non-Docker runs). If the
-visual tables/model are unavailable it falls back to OCR + text
-retrieval; if the corpus itself is unreachable she says so.
+vision model/visual tables are unavailable it falls back to OCR +
+CLIP + text retrieval with the same grounding rule; if the corpus
+itself is unreachable she says so.
 
 ## Development
 

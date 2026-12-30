@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "avatar-ui" / "server"))
 
@@ -89,6 +90,39 @@ class ImageAndTtsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as cm:
                 srv._analyze_image_sync(b"\xff\xd8\xff", "what is this?")
         self.assertIn("SUPABASE_DB_URL", str(cm.exception))
+
+
+class GroundingTests(unittest.TestCase):
+    ROWS = [("embedded_image", "bodice.svg", "Size M, notch A", "", 0.83),
+            ("page_render", "p12.png", "grainline", "", 0.42)]
+
+    def test_format_neighbours_scores_and_weak_note(self):
+        out = srv._format_neighbours(self.ROWS)
+        self.assertIn("bodice.svg (similarity 0.83)", out)
+        self.assertNotIn("No close corpus match", out)  # best match is strong
+        weak = srv._format_neighbours([self.ROWS[1]])
+        self.assertIn("No close corpus match", weak)
+
+    def test_build_evidence_labels_and_order(self):
+        ev = srv._build_evidence("A bodice block with grainline.", "Size M",
+                                 self.ROWS, "corpus text here")
+        self.assertLess(ev.index("Visual description"), ev.index("OCR"))
+        self.assertLess(ev.index("OCR"), ev.index("similar corpus images"))
+        self.assertLess(ev.index("similar corpus images"),
+                        ev.index("Retrieved corpus context"))
+        self.assertIn("corpus text here", ev)
+
+    def test_grounding_instruction_forbids_invention(self):
+        self.assertIn("Do not invent measurements", srv.IMAGE_GROUNDING_INSTRUCTION)
+        self.assertIn("not visible or not verifiable", srv.IMAGE_GROUNDING_INSTRUCTION)
+
+    def test_vision_describe_off(self):
+        with mock.patch.dict(os.environ, {"EDNA_VISION_MODEL": "off"}):
+            self.assertEqual(srv._vision_describe(b"\xff\xd8\xff", "q?"), "")
+
+    def test_clean_drops_table_separator_rows(self):
+        out = srv.clean_for_speech("| A | B |\n|---|---|\n| 1 | 2 |")
+        self.assertNotIn("---", out)
 
 
 if __name__ == "__main__":
