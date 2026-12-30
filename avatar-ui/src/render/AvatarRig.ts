@@ -4,7 +4,7 @@ import type { PoseOut } from '../core/engine';
 
 export type Quality = 'high' | 'medium' | 'low';
 export const MODEL: Record<Quality, string> = { high: 'models/jinx-full.glb', medium: 'models/jinx-medium.glb', low: 'models/jinx-low.glb' };
-const REQUIRED_BONES = ['root', 'pelvis', 'spine', 'chest', 'neck', 'head', 'upperarm_R', 'upperarm_L', 'forearm_R', 'forearm_L', 'wrist_R', 'wrist_L', 'thigh_R', 'thigh_L', 'shin_R', 'shin_L', 'ankle_R', 'ankle_L', 'eye_R', 'eye_L', 'braid_R_01', 'braid_L_12'];
+const REQUIRED_BONES = ['root', 'pelvis', 'spine', 'chest', 'neck', 'head', 'upperarm_R', 'upperarm_L', 'forearm_R', 'forearm_L', 'wrist_R', 'wrist_L', 'thigh_R', 'thigh_L', 'shin_R', 'shin_L', 'ankle_R', 'ankle_L', 'eye_R', 'eye_L', 'braid_R_01', 'braid_L_01'];
 const REQUIRED_MORPHS = ['jawOpen', 'eyeBlinkL', 'eyeBlinkR', 'mouthSmileL', 'mouthFunnel', 'mouthPucker', 'mouthRollLower', 'browInnerUp'];
 const STEP = 1 / 120, V = () => new T.Vector3(), Qn = () => new T.Quaternion();
 
@@ -25,7 +25,13 @@ export class AvatarRig {
       if ((o as T.Bone).isBone) this.bones.set(o.name, o as T.Bone);
       const m = o as T.Mesh; if (m.isMesh) { m.frustumCulled = false; m.castShadow = true; m.receiveShadow = !/face|eyeball|hair|teeth|cavity/.test(m.name); if (m.morphTargetDictionary) this.morphed.push(m); }
     });
-    const missing = REQUIRED_BONES.filter(b => !this.bones.has(b)), face = this.morphed.find(m => m.name === 'face'), mm = REQUIRED_MORPHS.filter(n => face?.morphTargetDictionary?.[n] === undefined);
+    // 'face' lookup: GLTFLoader names primitive children from the glTF mesh name and
+    // reserves the node name first, so a multi-primitive face mesh arrives as
+    // face_1/face_2 (single-primitive legacy models arrive as exactly 'face').
+    const face = this.morphed.find(m => m.name === 'face')
+      ?? this.morphed.find(m => /^face(_\d+)?$/.test(m.name))
+      ?? this.morphed.find(m => REQUIRED_MORPHS.every(n => m.morphTargetDictionary?.[n] !== undefined));
+    const missing = REQUIRED_BONES.filter(b => !this.bones.has(b)), mm = REQUIRED_MORPHS.filter(n => face?.morphTargetDictionary?.[n] === undefined);
     if (missing.length || mm.length) throw new Error(`Character file is incomplete: ${[...missing, ...mm].join(', ')}`);
     this.pelvisRest.copy(this.bones.get('pelvis')!.position); this.group.updateMatrixWorld(true);
     for (const s of ['R', 'L']) {

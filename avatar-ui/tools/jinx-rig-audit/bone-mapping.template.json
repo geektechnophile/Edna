@@ -5,7 +5,7 @@
     "upperarm_R": null, "upperarm_L": null, "forearm_R": null, "forearm_L": null,
     "wrist_R": null, "wrist_L": null, "thigh_R": null, "thigh_L": null,
     "shin_R": null, "shin_L": null, "ankle_R": null, "ankle_L": null,
-    "eye_R": null, "eye_L": null, "braid_R_01": null, "braid_L_12": null
+    "eye_R": null, "eye_L": null, "braid_R_01": null, "braid_L_01": null
   },
   "shape_keys": {
     "jawOpen": null, "eyeBlinkL": null, "eyeBlinkR": null, "mouthSmileL": null,

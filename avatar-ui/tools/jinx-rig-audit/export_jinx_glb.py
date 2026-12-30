@@ -275,11 +275,24 @@ def main() -> int:
     if len(skipped_meshes) > 8:
         print(f"[export]   …and {len(skipped_meshes) - 8} more excluded meshes")
 
-    # AvatarRig.ts looks up required morphs on the mesh OBJECT named 'face'.
+    # AvatarRig.ts looks up required morphs on the mesh named 'face'. The glTF
+    # NODE name comes from the Blender object, but the glTF MESH name (meshes[].name)
+    # comes from the mesh DATA block — and three.js names each primitive child Mesh
+    # from meshes[].name. jinx-full.glb has BOTH == 'face'; renaming only the object
+    # left meshes[].name = 'Female_Medium_..._Head_LOD0.md.003' and the validator /
+    # runtime 'face' lookup failed even though the Head mesh exported fine.
     face_obj = bpy.data.objects.get("Head")
     if face_obj is not None and face_obj in [o for o, _ in export_meshes]:
         face_obj.name = "face"
-        print("[export] renamed mesh object Head -> face (AvatarRig contract)")
+        # Reserve the 'face' data-block name (a squatter elsewhere would suffix ours).
+        for other in bpy.data.meshes:
+            if other is not face_obj.data and other.name == "face":
+                print(f"[export] squatter mesh data 'face' (users={other.users}) -> 'face__squatter'")
+                other.name = "face__squatter"
+        if face_obj.data.name != "face":
+            print(f"[export] renamed mesh data {face_obj.data.name} -> face (AvatarRig contract)")
+            face_obj.data.name = "face"
+        print(f"[export] renamed Head -> face (object={face_obj.name!r}, data={face_obj.data.name!r})")
 
     # Mesh-validity diagnostics + optional triangulate (the Head mesh fails
     # glTF primitive extraction with morphs on the non-applied path in 4.0.2:

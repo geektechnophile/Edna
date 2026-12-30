@@ -98,10 +98,19 @@ def main() -> int:
     report["braid_bones"] = sorted(n for n in set(joint_names) if n.startswith("braid_"))
 
     missing_bones = [b for b in REQUIRED_BONES if b not in joint_names]
-    face = next((m for m in meshes_info if m["name"] == "face"), None)
+    # 'face' may be identified by glTF mesh name (meshes[].name — what three.js
+    # names primitive children from) or by node name (Blender object name).
+    # jinx-full.glb has both == 'face'; accept either, but report which matched.
+    face_node = next((n for n in (gltf.get("nodes") or [])
+                      if n.get("name") == "face" and n.get("mesh") is not None), None)
+    face = (next((m for m in meshes_info if m["name"] == "face"), None)
+            or (meshes_info[face_node["mesh"]] if face_node is not None
+                and face_node["mesh"] < len(meshes_info) else None))
     face_morphs = face["morph_targets"] if face else []
     missing_morphs = [m for m in REQUIRED_MORPHS if m not in face_morphs]
     report["face_mesh_present"] = face is not None
+    report["face_mesh_name"] = face["name"] if face else None
+    report["face_node_present"] = face_node is not None
     report["missing_required_bones"] = missing_bones
     report["missing_required_morphs_on_face"] = missing_morphs
     report["contract_ok"] = not missing_bones and face is not None and not missing_morphs
@@ -117,7 +126,8 @@ def main() -> int:
         print(f"[validate]   mesh {m['name']}: tris={m['triangles']} prims={m['primitives']} "
               f"morphs={len(m['morph_targets'])} {m['morph_targets'][:6]}")
     print(f"[validate]   braid bones: {report['braid_bones']}")
-    print(f"[validate]   face mesh present: {report['face_mesh_present']}")
+    print(f"[validate]   face mesh present: {report['face_mesh_present']} "
+          f"(mesh name={report['face_mesh_name']!r}, node named 'face': {report['face_node_present']})")
     if missing_bones:
         print(f"[validate]   MISSING BONES: {missing_bones}")
     if missing_morphs:
