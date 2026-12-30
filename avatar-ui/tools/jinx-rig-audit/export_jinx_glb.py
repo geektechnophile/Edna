@@ -150,6 +150,11 @@ def main() -> int:
     ap.add_argument("--out", default="jinx-xp-full.glb")
     ap.add_argument("--flatten-def", action=argparse.BooleanOptionalAction, default=True,
                     help="reparent orphan DEF bones onto DEF counterparts before export (default on)")
+    ap.add_argument("--apply-modifiers", action=argparse.BooleanOptionalAction, default=True,
+                    help="export with modifiers applied (default on: works around the 4.0 glTF "
+                         "'Array length mismatch' morph bug that drops the Head mesh)")
+    ap.add_argument("--triangulate", action=argparse.BooleanOptionalAction, default=False,
+                    help="add a Triangulate modifier to export meshes before applying (fallback)")
     # Blender binary mode: only parse args after `--` (see audit_blender_rig.py).
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     args = ap.parse_args(argv)
@@ -276,6 +281,26 @@ def main() -> int:
         face_obj.name = "face"
         print("[export] renamed mesh object Head -> face (AvatarRig contract)")
 
+    # Mesh-validity diagnostics + optional triangulate (the Head mesh fails
+    # glTF primitive extraction with morphs on the non-applied path in 4.0.2:
+    # "Mesh ... is not valid ... Array length mismatch (got 67140, expected
+    # more)" -> 0 primitives -> mesh omitted. Exporting applied (below) routes
+    # through the evaluated mesh and avoids it; assert that in validation.)
+    for obj, _ in export_meshes:
+        try:
+            is_valid = obj.data.validate()
+            print(f"[export]   mesh {obj.name}: validate()={is_valid} "
+                  f"verts={len(obj.data.vertices)} tris={len(obj.data.loop_triangles)} "
+                  f"shape_keys={len(obj.data.shape_keys.key_blocks) if obj.data.shape_keys else 0}")
+        except Exception as exc:
+            print(f"[export]   mesh {obj.name}: validate() raised {exc!r}")
+        if args.triangulate:
+            try:
+                md = obj.modifiers.new("xp_triangulate", "TRIANGULATE")
+                md.keep_custom_normals = True
+            except Exception as exc:
+                print(f"[export]   triangulate modifier on {obj.name} failed: {exc!r}")
+
     # Bake-time shape keys must not leak authoring values into the GLB:
     # every key starts at 0 in the exported file; the runtime drives weights.
     for obj, _ in export_meshes:
@@ -332,7 +357,11 @@ def main() -> int:
     wanted = {
         "filepath": str(out_path), "export_format": "GLB", "use_selection": True,
         "export_rest_position_armature": True, "export_yup": True,
-        "export_apply": False, "export_morph": True,
+        # export_apply=True: evaluated-mesh path avoids the 4.0.2 glTF morph
+        # primitive bug that omits the Head mesh. Safe here because the export
+        # set carries ONLY Armature modifiers, which the exporter never applies
+        # (skinning is preserved); --no-apply-modifiers restores the old path.
+        "export_apply": args.apply_modifiers, "export_morph": True,
         "export_animations": False, "export_skins": True,
         "export_draco_mesh_compression": False,  # explicit: Ubuntu Blender may lack libdraco
         "export_def_bones": True,  # deform bones only: skip Rigify CTRL/cloth helper bones
