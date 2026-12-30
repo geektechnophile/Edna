@@ -256,6 +256,11 @@ def main() -> int:
         reason = None
         if obj.name.startswith(("WGT-", "Circle", "Cube")):
             reason = "Rigify widget/helper geometry"
+        elif obj.name.startswith("Gun"):
+            # Prop gun binds at the world origin in rest pose (weighted to the
+            # non-DEF Gun_Parent_Bone): it renders lying on the floor in every
+            # pose. Pose/bind it onto the back/hip in Blender to re-enable.
+            reason = "prop gun (rest-bind at origin; pose onto back in Blender to enable)"
         elif obj.parent != arm and not any(
                 md.type == "ARMATURE" and getattr(md, "object", None) == arm
                 for md in obj.modifiers):

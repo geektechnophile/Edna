@@ -179,7 +179,7 @@ export class AvatarRig {
       const off = new T.Vector3(x, y, z), inv = this.restQInv.get(b); if (inv) off.applyQuaternion(inv);
       this.balls.push({ bone: this.bones.get(b)!, off, r, at: V() });
     };
-    ball('chest', 0, .06, .01, .115); ball('chest', .07, .12, 0, .085); ball('chest', -.07, .12, 0, .085); ball('spine', 0, .03, .02, .105); ball('pelvis', .06, -.02, 0, .115); ball('pelvis', -.06, -.02, 0, .115); ball('neck', 0, .02, 0, .062);
+    ball('chest', 0, .06, .01, .115); ball('chest', .07, .12, 0, .085); ball('chest', -.07, .12, 0, .085); ball('spine', 0, .03, .02, .105); ball('pelvis', .06, -.02, 0, .115); ball('pelvis', -.06, -.02, 0, .115); ball('pelvis', 0, -.02, .1, .1); ball('neck', 0, .02, 0, .062); // front-centre pelvis ball: swinging braids/cloth drape over the thighs when seated, not down the lap centre
     for (const s of ['R', 'L']) { const k = s === 'R' ? -1 : 1; ball(`upperarm_${s}`, k * .02, -.08, 0, .05); ball(`forearm_${s}`, 0, -.02, 0, .045); ball(`thigh_${s}`, k * .01, -.14, 0, .085); ball(`thigh_${s}`, k * .02, -.32, 0, .07); }
     this.fringe = ['fringe_1', 'fringe_2', 'fringe_3'].map(n => this.bones.get(n)!).filter(Boolean);
   }
