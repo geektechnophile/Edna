@@ -191,6 +191,15 @@ reference sheets) were not imported — the finished models in
   see it on an older image: `docker compose down`, pull/rebuild
   (`docker compose up --build`), which also recreates any stale
   container network attachments from a failed first run.
+- **New UI controls missing (e.g. no image-attach button)** — you're
+  looking at a stale bundle: rebuild the ui image (`git pull` then
+  `docker compose up --build`), then hard-refresh the page
+  (Ctrl+Shift+R) so the service worker picks up the new app. Verify
+  what the container actually serves with
+  `docker compose exec ui sh -c "grep -rl userImage /usr/share/nginx/html/assets"`
+  (no output = old image still running). Note the watch layout
+  (`≤260px` / `?view=watch`) has no composer by design — use the phone
+  or desktop layout for the microphone/attach controls.
 - **Status stuck on Offline/Connecting** — the Python server isn't
   running, or the Vite proxy can't reach port 8765. Check terminal 1.
 - **"SUPABASE_DB_URL is not set…" spoken by the avatar** — the server
