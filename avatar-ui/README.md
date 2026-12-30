@@ -1,0 +1,137 @@
+# Edna avatar UI
+
+Animated 3D avatar front end for the Edna garment-knowledge agent — the
+graphical alternative to the `rag/agent.py` CLI. Type a question (or speak
+it in Chrome) and Edna answers from the local corpus (BGE-M3 retrieval over
+Supabase pgvector + Ollama, doc-09 persona), with captions and avatar
+gestures.
+
+This UI is imported from the [`JINX`](https://github.com/geektechnophile/JINX/tree/main/jinx-avatar-ui-new-version)
+project (`jinx-avatar-ui-new-version/`) and adapted to Edna: the backend is
+`server/edna_avatar_server.py` (same folder level as this README's `server/`),
+speaking the upstream v1 contract in [`docs/BACKEND_CONTRACT.md`](docs/BACKEND_CONTRACT.md).
+
+## Run it (two terminals)
+
+Prereqs: the RAG stack from the repo root README (chunks loaded into
+Supabase, Ollama running with a model pulled), Node 20+.
+
+```bash
+# terminal 1 — Edna brain (WebSocket server, port 8765)
+pip install -r avatar-ui/server/requirements.txt
+SUPABASE_DB_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
+  python avatar-ui/server/edna_avatar_server.py
+
+# terminal 2 — avatar UI
+cd avatar-ui
+npm install
+npm run dev          # http://localhost:5173
+```
+
+Open the page, wait for the status to read **Ready**, and ask — e.g.
+*"Which GSM should I use for a hoodie and what does it cost?"* (Telugu works
+too; the agent mirrors your language.) Answers can take a while on CPU
+(embedding + local LLM) — the UI allows up to 3 minutes of "thinking".
+
+Production build instead of dev server: `npm run build` → serve `dist/`
+with any static server, and point `dist/config.json`'s `url` at your
+server (or keep the `/avatar-ws` path and proxy it the same way
+`vite.config.ts` does in dev/preview). `npm run preview` serves the build
+locally with the same proxy.
+
+## How it fits together
+
+| Piece | What |
+|---|---|
+| `src/` | React + Vite + Three.js UI (upstream JINX code, lightly patched — see below) |
+| `public/models/`, `public/voice/` | 3D character models (full/medium/low) and the upstream demo voice clips |
+| `server/edna_avatar_server.py` | Python WebSocket backend implementing the v1 contract; answers via `rag/agent.py` |
+| `public/config.json` | Runtime config: `backend: websocket`, relative `url: /avatar-ws`, `assistantName: Edna`, optional `token` (set `EDNA_AVATAR_TOKEN` on the server to match) |
+
+The browser never dials `127.0.0.1:8765` directly: it connects to the
+relative `/avatar-ws` URL on the page's own origin, and the Vite
+dev/preview proxy forwards it to the Python server. The same build
+therefore works on `localhost` and behind any hosted preview domain.
+
+Backend → UI messages: `session`, `conversation`, `transcript`, one
+`speech` segment per sentence (estimated word timings, empty visemes),
+`replyEnd`. UI → backend: `hello`, `userText`, `userSpeechStart/End`,
+`cancel`, `playback`, `clearData`. Full details in
+[`docs/BACKEND_CONTRACT.md`](docs/BACKEND_CONTRACT.md).
+
+Edna-side patches to the imported UI (everything else is upstream):
+
+- `public/config.json` — websocket backend, Edna name.
+- `src/backend/WebSocketBackend.ts` — resolves site-relative URLs
+  (`/avatar-ws`) against the page origin.
+- `vite.config.ts` — `/avatar-ws` → `ws://127.0.0.1:8765/avatar` proxy
+  for dev and preview servers.
+- `src/core/controller.ts` — thinking timeout 20s → 180s (local RAG on
+  CPU is slower than the upstream demo).
+- `src/platform/WebSpeech.ts` + `session.ts` — browser speech
+  recognition: what the microphone hears is transcribed in Chrome/Edge
+  and sent as `userText` (see Voice below).
+- `server/edna_avatar_server.py` — new: the Edna brain.
+
+## Voice
+
+- **In (you → Edna):** the microphone button measures volume and, in
+  Chrome/Edge, transcribes via the browser `SpeechRecognition` API
+  (then sends the text). Privacy: Chrome sends that audio to Google's
+  speech service. Firefox has no such API — there the button still
+  shows listening, but Edna answers that she heard nothing; type instead.
+  Recognition uses your browser language; the reply language is decided
+  server-side from your text (EN/TE auto-detect).
+- **Out (Edna → you):** replies currently arrive as captions with the
+  avatar miming to timing estimates (`audioUrl: null`, empty visemes).
+  The upstream demo's pre-recorded clips in `public/voice/` are only
+  used by the hardcoded demo backend. To give Edna a real voice later,
+  generate per-sentence audio + viseme timings server-side (the upstream
+  [`tools/voice/synthesize.py`](tools/voice/synthesize.py) shows the Piper
+  approach) and return them as `audioUrl`/`visemes` — no UI change needed.
+
+## Development
+
+    npm run dev        # development
+    npm test           # upstream vitest suite (32 tests)
+    npm run typecheck  # tsc, core + app
+    npm run build      # production files in dist/
+
+| Address | What it shows |
+|---|---|
+| `/` | desktop or phone layout, chosen by size |
+| `/?view=watch` | watch layout |
+| `/devices.html` | phone and watch side by side |
+| `/?dev` | development rig panel (sliders, gestures, failure buttons) |
+| `/?flat` | flat-faces version when 3D is unavailable |
+
+Python-side helpers (sentence segmentation, timings, fallback text) are
+unit-tested in the repo root: `python3 tests/test_avatar_server.py`.
+
+The character rebuild assets (`tools/character/work`, `tools/motion/clips`,
+reference sheets) were not imported — the finished models in
+`public/models/` are all the app needs. The rebuild scripts remain in
+`tools/`; upstream lives in the JINX repo if you ever need the assets.
+
+## Troubleshooting
+
+- **Status stuck on Offline/Connecting** — the Python server isn't
+  running, or the Vite proxy can't reach port 8765. Check terminal 1.
+- **"SUPABASE_DB_URL is not set…" spoken by the avatar** — the server
+  started but has no database URL in its environment; restart it with
+  the variable set (see above).
+- **Answers time out after ~3 min** — CPU embedding + Ollama generation
+  exceeded the budget; pull a smaller Ollama model or raise
+  `THINK_LIMIT` in `src/core/controller.ts`.
+- **Microphone button does nothing audible** — voice input needs
+  Chrome/Edge over HTTPS or localhost, plus microphone permission.
+
+## Upstream notes & rights
+
+From the original JINX README (unchanged): the character is skinned, not
+simulated; phone works in-browser/PWA, watch layout needs a native shell;
+frame rate was measured without a GPU.
+
+> The character looks very close to Jinx from Arcane and League of
+> Legends. Generating it with an AI tool does not settle the rights. Get
+> this cleared before any public or commercial release.

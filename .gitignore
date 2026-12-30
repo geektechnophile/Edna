@@ -7,6 +7,10 @@ __pycache__/
 *.pyc
 .venv/
 
+# avatar UI build artifacts (npm install output / production bundle)
+avatar-ui/node_modules/
+avatar-ui/dist/
+
 # ingestion pipeline runtime state/output (regenerated per run)
 ingestion/registry.sqlite3
 ingestion/out/
