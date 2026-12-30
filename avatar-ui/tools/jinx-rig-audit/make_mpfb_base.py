@@ -67,8 +67,12 @@ def ensure_mpfb(bpy):
         except Exception as exc:  # noqa: BLE001 - try next candidate / report below
             print(f"[mpfb-base] could not enable {module}: {exc}")
     raise RuntimeError(
-        "MPFB services not found. Install+enable the extension first, e.g. "
-        "'blender --command extension install --sync --enable mpfb' (Blender 4.2+), "
+        "MPFB services not found. Install+enable the extension first (Blender 4.2+): "
+        "fresh 4.2 prefs have online access OFF, which makes extension sync abort with "
+        "'Online access required' — enable it once, then install: "
+        "blender --background --python-expr \"import bpy; "
+        "bpy.context.preferences.system.use_online_access=True; bpy.ops.wm.save_userpref()\" "
+        "&& blender --command extension install --sync --enable mpfb ; "
         "then re-run WITHOUT --factory-startup.")
 
 

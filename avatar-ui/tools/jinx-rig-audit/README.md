@@ -254,6 +254,8 @@ blender --background EdnaBase_Female.blend --python ../jinx-rig-audit/anthropome
 Or generate the base headlessly (no GUI clicking) with Blender 4.2+:
 
 ```bash
+# fresh 4.2 prefs have online access OFF; extension sync aborts without this:
+~/blender42/blender-4.2.3-linux-x64/blender --background --python-expr "import bpy; bpy.context.preferences.system.use_online_access=True; bpy.ops.wm.save_userpref()"
 ~/blender42/blender-4.2.3-linux-x64/blender --command extension install --sync --enable mpfb
 cd avatar-ui/tools/JinxRigBlender
 ~/blender42/blender-4.2.3-linux-x64/blender --background --python ../jinx-rig-audit/make_mpfb_base.py -- --out EdnaBase_Female.blend
