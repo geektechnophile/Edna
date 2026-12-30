@@ -276,6 +276,21 @@ class VisualTests(unittest.TestCase):
             self.assertTrue(Path(rec["storage_path"]).exists()
                             or Path(td, "visuals").exists())
 
+    def test_clip_output_coercion(self):
+        class Out:
+            pooler_output = [[0.1, 0.2]]
+
+            def __bool__(self):  # avoid `or` short-circuit surprises in test fakes
+                return True
+
+        class WithEmbeds:
+            image_embeds = [[0.3, 0.4]]
+
+        self.assertEqual(vx.coerce_image_features(Out()), [[0.1, 0.2]])
+        self.assertEqual(vx.coerce_image_features(WithEmbeds()), [[0.3, 0.4]])
+        self.assertEqual(vx.coerce_image_features({"image_embeds": [[1.0]]}), [[1.0]])
+        self.assertEqual(vx.coerce_image_features(([[2.0]],)), [[2.0]])
+
     def test_dxf_visual_processing_geometry(self):
         with tempfile.TemporaryDirectory() as td:
             opts = vx.VisualOptions(ocr="off", vision_embed=False,

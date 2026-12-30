@@ -161,6 +161,11 @@ def process_bytes(name, data, registry, drive_file_id=None, mime_type=None,
         raise RuntimeError("indexing produced no embeddings "
                            "(--require-embeddings); install sentence-transformers "
                            "with network access to the model hub, or drop the flag")
+    if visual_records and not result.get("visual_indexed", True):
+        raise RuntimeError("visual assets were extracted but could not be stored "
+                           "in Supabase — apply ingestion/schema.sql to this "
+                           "database (psql \"$SUPABASE_DB_URL\" -f ingestion/schema.sql), "
+                           "then requeue and retry")
     if require_embeddings and visual_records and not result.get("visual_embedded"):
         raise RuntimeError("visual indexing produced no embeddings for some assets "
                            "(--require-embeddings); check vision model availability")

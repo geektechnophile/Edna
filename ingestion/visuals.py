@@ -415,6 +415,32 @@ def run_ocr(data: bytes, options: VisualOptions) -> dict:
 
 # ── vision embeddings / captions ─────────────────────────────────────
 
+def coerce_image_features(out):
+    """Normalize CLIP get_image_features outputs across transformers versions.
+
+    Returns a tensor (or tensor-like) holding the 2D image embedding.
+    Handles Tensor, dict, tuple/list, and BaseModelOutputWithPooling-style
+    objects exposing image_embeds / pooler_output / last_hidden_state.
+    """
+    feats = out
+    if hasattr(feats, "norm"):
+        return feats
+    candidates = []
+    if isinstance(feats, dict):
+        candidates = [feats.get(k) for k in
+                      ("image_embeds", "pooler_output", "last_hidden_state", "logits")]
+    elif isinstance(feats, (tuple, list)):
+        candidates = [feats[0]] if feats else []
+    else:
+        candidates = [getattr(feats, k, None) for k in
+                      ("image_embeds", "pooler_output", "last_hidden_state", "logits")]
+    # NOTE: identity checks only — truthiness on a torch tensor raises.
+    feats = next((c for c in candidates if c is not None), None)
+    if feats is not None and getattr(feats, "ndim", None) == 3:
+        feats = feats[:, 0]
+    return feats
+
+
 class VisionEmbedder:
     def __init__(self):
         self.model = None
@@ -442,8 +468,16 @@ class VisionEmbedder:
             inputs = self.processor(images=img, return_tensors="pt")
             inputs = {k: v.to(self.device) for k, v in inputs.items()}
             with torch.no_grad():
-                feats = self.model.get_image_features(**inputs)
-            feats = feats / feats.norm(dim=-1, keepdim=True)
+                out = self.model.get_image_features(**inputs)
+            # transformers versions differ: get_image_features may return a
+            # Tensor, a dict, or a BaseModelOutputWithPooling (whose
+            # pooler_output/image_embeds holds the embedding). Normalize
+            # all shapes to the 2D feature tensor before use.
+            feats = coerce_image_features(out)
+            import torch as _torch
+            if not isinstance(feats, _torch.Tensor):
+                raise TypeError(f"unexpected CLIP image feature output: {type(out).__name__}")
+            feats = feats / feats.norm(dim=-1, keepdim=True).clamp_min(1e-12)
             vec = [float(x) for x in feats[0].tolist()]
             if len(vec) != VISION_DIM:
                 log.warning("vision model dim %d != schema dim %d; skipping embedding",

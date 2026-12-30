@@ -167,6 +167,7 @@ def index_to_supabase(url, ext, slug, chunks, drive_file_id=None, source_urls=No
 
     content = "\n\n".join(f"## {h}\n{b}" for h, b in ext.sections)
     conn = psycopg2.connect(url)
+    visual_ok = True
     try:
         with conn:
             with conn.cursor() as cur:
@@ -208,6 +209,7 @@ def index_to_supabase(url, ext, slug, chunks, drive_file_id=None, source_urls=No
                 # Visual assets in a savepoint: a missing visual schema
                 # (not yet migrated) must not roll back the text chunks.
                 if visual_assets:
+                    visual_ok = False
                     cur.execute("SAVEPOINT visual_assets")
                     try:
                         cur.execute(
@@ -286,12 +288,16 @@ def index_to_supabase(url, ext, slug, chunks, drive_file_id=None, source_urls=No
                                         (asset_id, b.get("block_no", 0), b.get("text", ""),
                                          b.get("confidence"), Json(b.get("bbox") or {})))
                         cur.execute("RELEASE SAVEPOINT visual_assets")
+                        visual_ok = True
                     except Exception as e:
                         cur.execute("ROLLBACK TO SAVEPOINT visual_assets")
-                        log.warning("visual indexing failed (schema migrated? "
-                                    "see ingestion/schema.sql): %s", e)
+                        visual_ok = False
+                        log.error("visual indexing failed — visual rows were NOT "
+                                  "stored (apply ingestion/schema.sql to this "
+                                  "database, then retry): %s", e)
     finally:
         conn.close()
+    return visual_ok
 
 
 def index_to_jsonl(ext, slug, chunks, visual_assets=None) -> Path:
@@ -341,14 +347,15 @@ def index_extract(ext, sha256: str, drive_file_id=None, source_urls=None,
             c["embedding"] = v
 
     url = supabase_url or os.environ.get("SUPABASE_DB_URL")
+    visual_indexed = True
     if url:
-        index_to_supabase(url, ext, slug, chunks,
-                          drive_file_id=drive_file_id, source_urls=source_urls,
-                          visual_assets=visual_assets)
+        visual_indexed = index_to_supabase(
+            url, ext, slug, chunks, drive_file_id=drive_file_id,
+            source_urls=source_urls, visual_assets=visual_assets)
         target = "supabase"
     else:
         index_to_jsonl(ext, slug, chunks, visual_assets=visual_assets)
         target = "jsonl"
     summary = vx.visual_summary(visual_assets or [])
     return {"slug": slug, "chunks": len(chunks), "embedded": embedded,
-            "target": target, **summary}
+            "target": target, "visual_indexed": bool(visual_indexed), **summary}
