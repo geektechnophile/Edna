@@ -251,6 +251,21 @@ rest frame.
 blender --background EdnaBase_Female.blend --python ../jinx-rig-audit/anthropometric_fit.py -- --out EdnaBase_Female_FITTED.blend
 ```
 
+Or generate the base headlessly (no GUI clicking) with Blender 4.2+:
+
+```bash
+~/blender42/blender-4.2.3-linux-x64/blender --command extension install --sync --enable mpfb
+cd avatar-ui/tools/JinxRigBlender
+~/blender42/blender-4.2.3-linux-x64/blender --background --python ../jinx-rig-audit/make_mpfb_base.py -- --out EdnaBase_Female.blend
+```
+
+`make_mpfb_base.py` uses MPFB's scripting API (`create_human` → phenotype
+→ `add_builtin_rig(..., "game_engine")`), bakes shape keys + transforms
+(static mesh, scales 1,1,1), and saves only to `--out` (refuses XP rig
+filenames and overwrites without `--force`). The system-assets pack
+(skins/clothes) is optional and GUI-installed; the fit needs only the
+bare rigged base.
+
 Safety rules: work only on copies of the blend; scripts never save it;
 commit only the audit/export code + resulting GLBs (never the 279 MB
 source), and keep the current rigged GLB until step 6 passes.
