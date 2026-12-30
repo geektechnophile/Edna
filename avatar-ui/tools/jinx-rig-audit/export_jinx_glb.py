@@ -135,8 +135,14 @@ def main() -> int:
         "export_animations": False, "export_skins": True,
         "export_def_bones": True,  # deform bones only: skip Rigify CTRL/cloth helper bones
     }
-    op_props = {p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties}
-    kwargs = {k: v for k, v in wanted.items() if k in op_props}
+    try:
+        op_props = {p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties}
+        kwargs = {k: v for k, v in wanted.items() if k in op_props}
+    except Exception as exc:  # introspection unavailable: use long-stable kwargs only
+        print(f"[export] operator introspection failed ({exc!r}); using minimal kwargs")
+        kwargs = {k: wanted[k] for k in ("filepath", "export_format", "use_selection",
+                                         "export_yup", "export_apply", "export_morph",
+                                         "export_animations", "export_skins")}
     bpy.ops.export_scene.gltf(**kwargs)
     print(f"[export] selected {selected} objects -> {out_path} ({out_path.stat().st_size/1e6:.1f} MB)")
     print("[export] .blend was NOT saved/modified.")
