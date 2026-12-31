@@ -1,11 +1,20 @@
-.git/
-.venv/
-**/__pycache__/
-avatar-ui/node_modules/
-avatar-ui/dist/
+# Server build context is the REPO ROOT (see avatar-ui/server/Dockerfile).
+# Keep host-side bulk out of the context: shipping .git + node_modules
+# (~400MB) over Docker Desktop's file sharing dominated build time.
+# The image only COPYs rag/, ingestion/, mcp_server/, garment-knowledge/
+# and avatar-ui/server/ — nothing below is needed by it.
+.git
+avatar-ui/node_modules
+avatar-ui/dist
+avatar-ui/tools
+**/node_modules
+**/__pycache__
+**/.venv
+.venv
+.arena
+.cache
+*.blend
+**/*.blend
+*.sqlite3
+.env
 avatar-ui/.env
-ingestion/out/
-ingestion/logs/
-ingestion/registry.sqlite3
-rag/chunks.jsonl
-rag/embeddings.jsonl

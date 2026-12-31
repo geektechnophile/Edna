@@ -2,3 +2,6 @@ node_modules/
 dist/
 .env
 *.log
+# Offline asset-generation tools (character/motion/voice scripts) — the
+# web build never imports them; excluding shrinks the context a lot.
+tools/

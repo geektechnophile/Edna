@@ -75,8 +75,11 @@ docker compose build
 ```
 
 Builds `ui` (node `npm ci && npm run build` → nginx) and the shared
-brain image for `server` + `mcp` (CPU torch + rag + ingestion + MCP deps).
-First build is the slow one; layer cache makes rebuilds fast.
+brain image for `server` + `mcp` (CPU torch + rag + ingestion + MCP deps,
+installed with **uv** + BuildKit cache mounts; contexts slimmed via
+`.dockerignore`). First build is mostly wheel downloads (network-speed
+dependent, minutes); rebuilds with unchanged requirements reuse the cache
+and finish in seconds.
 
 ## Step 5 — Load the corpus into the database (one time)
 

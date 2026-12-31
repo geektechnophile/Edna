@@ -5,13 +5,20 @@
 
 FROM python:3.12-slim
 
+# uv (Astral) instead of pip: pip's resolver backtracking on the
+# torch/transformers stack made the first build take 10+ minutes; uv
+# resolves + downloads the same set in a fraction of the time, and the
+# cache mount below makes rebuilds near-instant.
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    UV_CACHE_DIR=/root/.cache/uv
 
 # Tesseract binary for OCR of uploaded images (ingestion/visuals.run_ocr).
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr \
- && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=cache,target=/var/cache/apt/archives,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends tesseract-ocr
 
 # CPU-only torch first: the default PyPI torch wheel bundles CUDA
 # libraries and is several GB larger. Override when CPU wheels are not
@@ -21,8 +28,10 @@ COPY avatar-ui/server/requirements.txt ./req-server.txt
 COPY rag/requirements.txt ./req-rag.txt
 COPY mcp_server/requirements.txt ./req-mcp.txt
 COPY ingestion/requirements.txt ./req-ingestion.txt
-RUN pip install --index-url ${PYTORCH_INDEX_URL} torch \
- && pip install -r req-server.txt -r req-rag.txt -r req-mcp.txt -r req-ingestion.txt
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system --break-system-packages --index-url "${PYTORCH_INDEX_URL}" torch \
+ && uv pip install --system --break-system-packages \
+      -r req-server.txt -r req-rag.txt -r req-mcp.txt -r req-ingestion.txt
 
 COPY rag/ ./rag/
 COPY avatar-ui/server/ ./avatar-ui/server/
