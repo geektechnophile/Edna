@@ -25,6 +25,7 @@ Key points vs the raw SDK client (python_client.py):
 import asyncio
 import json
 import os
+import re
 import sys
 from datetime import timedelta
 
@@ -81,30 +82,122 @@ async def demo_direct_calls() -> None:
     print("sources:", data["sources"])
 
 
+GROUNDING_PROMPT = """You are a research agent with access to the Edna garment corpus via MCP tools.
+Rules:
+- For any factual claim about garments, fabrics, patterns, measurements or
+  costing, you MUST call search_corpus and/or ask_edna first and base the
+  claim on their output.
+- Cite ONLY sources that appear in tool results, written as [slug §heading].
+  NEVER invent URLs, document names, or citations.
+- If the tools return nothing relevant, say the Edna corpus does not cover
+  that topic yet. Do not fill gaps from your own knowledge.
+- Show arithmetic transparently (inputs + formula) when costing."""
+
+
+def _message_texts(messages):
+    """Yield text payloads from langchain messages (str or content blocks)."""
+    for m in messages:
+        content = getattr(m, "content", None)
+        if content is None and isinstance(m, dict):
+            content = m.get("content")
+        if isinstance(content, str):
+            yield content
+        elif isinstance(content, list):
+            for b in content:
+                if isinstance(b, dict) and b.get("text"):
+                    yield b["text"]
+                elif isinstance(b, str):
+                    yield b
+
+
+def verified_citations(messages) -> list:
+    """Collect real citations (slug §heading / URLs) from Edna tool results
+    in an agent run's messages — the only citations allowed in the answer."""
+    seen, out = set(), []
+    for text in _message_texts(messages):
+        try:
+            data = json.loads(text)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        for row in data.get("results", []):
+            key = (row.get("slug"), row.get("heading"))
+            if key[0] and key not in seen:
+                seen.add(key)
+                out.append(f"{key[0]} §{key[1]}")
+        for r in data.get("retrieved", []):
+            key = (r.get("slug"), r.get("heading"))
+            if key[0] and key not in seen:
+                seen.add(key)
+                out.append(f"{key[0]} §{key[1]}")
+        for u in data.get("sources", []):
+            if u not in seen:
+                seen.add(u)
+                out.append(u)
+    return out
+
+
+_URL_RE = re.compile(r"\[[^\]]*\]\(https?://[^)\s]+\)|https?://[^\s)]+")
+
+
+def strip_unverified_urls(text: str, keep) -> str:
+    """Remove markdown links / bare URLs that did not come from tool results
+    (small models love inventing example.com citations)."""
+    keep = set(keep)
+
+    def repl(m):
+        token = m.group(0)
+        inner = token[token.find("(") + 1:token.rfind(")")] if "(" in token else token
+        return token if inner in keep else ""
+
+    return _URL_RE.sub(repl, text)
+
+
+def _final_text(messages) -> str:
+    return "".join(_message_texts(messages[-1:])).strip()
+
+
 async def demo_agent() -> None:
-    """Full loop: your chat model decides when/how to call Edna's tools."""
+    """Full loop with grounding: the model must answer from Edna tool results
+    only; invented URLs are stripped and replaced with the verified citation
+    list harvested from the actual tool outputs."""
     try:
         from langchain_ollama import ChatOllama
-    except ImportError as e:
+    except ImportError:
         print("agent demo needs: pip install langchain-ollama "
               "(or swap in ChatOpenAI/ChatAnthropic)", file=sys.stderr)
         raise
-    try:  # langgraph < 1.0 vs langchain 1.x factory location
-        from langgraph.prebuilt import create_react_agent as make_agent
-    except ImportError:
-        from langchain.agents import create_agent as make_agent
 
     model = ChatOllama(
         base_url=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
         model=os.environ.get("OLLAMA_MODEL", "qwen2.5:7b-instruct"),
+        temperature=0,  # deterministic tool use; less creative citation-inventing
     )
     tools = await edna_client().get_tools()
-    agent = make_agent(model, tools)
+    try:  # langchain 1.x location first, langgraph prebuilt as fallback
+        from langchain.agents import create_agent
+        agent = create_agent(model, tools, system_prompt=GROUNDING_PROMPT)
+    except ImportError:
+        from langgraph.prebuilt import create_react_agent
+        agent = create_react_agent(model, tools, prompt=GROUNDING_PROMPT)
+
     result = await agent.ainvoke({"messages": [(
         "user",
         "Using Edna's corpus tools, find the guidance on GSM and costing "
         "for a hoodie and give me a cited summary.")]})
-    print("\nagent final message:\n", result["messages"][-1].content)
+    messages = result["messages"]
+    called = [getattr(m, "name", None) for m in messages
+              if getattr(m, "type", None) == "tool"]
+    print("\ntools called:", [c for c in called if c])
+    cites = verified_citations(messages)
+    print("\nagent final message:\n",
+          strip_unverified_urls(_final_text(messages), cites))
+    print("\ncorpus sources (verified from tool results):")
+    for c in cites:
+        print(" -", c)
+    if not cites:
+        print(" (none — corpus may not cover this topic yet)")
 
 
 async def main() -> None:
