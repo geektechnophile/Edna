@@ -12,7 +12,7 @@ an MCP client) can connect, discover these tools, and call them:
                                            vision description + OCR + CLIP
                                            neighbours, grounded corpus answer
   ingest_drive_pending(dry_run=False, limit=0)
-                                           run one Drive ingestion pass
+                                           run one local-folder ingestion pass
                                            (PENDING -> COMPLETED/FAILED)
   ingestion_status()                       registry counts + failed files
   edna_health()                            capabilities/config presence
@@ -128,10 +128,13 @@ def tool_analyze_image(image_base64: str, mime: str = "image/jpeg",
 
 
 def tool_ingest_drive_pending(dry_run: bool = False, limit: int = 0) -> dict:
-    """Run one Drive corpus-ingestion pass now: files in the PENDING Drive
-    folder are downloaded, extracted, chunked/embedded/indexed into
-    Supabase, and moved to COMPLETED (or FAILED with an error log) — the
-    same pipeline the operator runs manually via ingestion/ingest.py.
+    """Run one local corpus-ingestion pass now: files in the PENDING
+    FILES FOR CORPUS folder (host D:\\CORPUS via CORPUS_HOST_DIR, mounted
+    at /corpus in Docker) are extracted, chunked/embedded/indexed into
+    Supabase, and moved to COMPLETED FILES FOR CORPUS (or FAILED FILES
+    FOR CORPUS with an error log) — the same pipeline as
+    ingestion/ingest.py. (Tool name kept as `ingest_drive_pending` for
+    client compatibility; ingestion is local-folder based.)
     `dry_run` only lists what would be processed. Returns the CLI return
     code and the tail of its log output. Synchronous: a pass over many
     files can take minutes, so call with a generous client timeout."""
@@ -207,7 +210,7 @@ def create_mcp(host: str = "127.0.0.1", port: int = 8766):
             "Use ask_edna for a complete cited answer, search_corpus for raw "
             "retrieved chunks without LLM cost, analyze_image for garment "
             "photos/labels/diagrams, and the ingestion tools to add new "
-            "Drive documents to the corpus."
+            "local-folder documents to the corpus."
         ),
         host=host,
         port=port,

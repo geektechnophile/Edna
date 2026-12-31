@@ -343,10 +343,11 @@ class PipelineTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "corpus"
-            (root / "pending").mkdir(parents=True)
-            (root / "pending" / "pack.md").write_text(GARMENT_MD, encoding="utf-8")
-            (root / "pending" / "bad.txt").write_text("x", encoding="utf-8")
-            (root / "pending" / "pack-copy.md").write_text(GARMENT_MD, encoding="utf-8")
+            pending = root / pipeline.PENDING_DIRNAME
+            pending.mkdir(parents=True)
+            (pending / "pack.md").write_text(GARMENT_MD, encoding="utf-8")
+            (pending / "bad.txt").write_text("x", encoding="utf-8")
+            (pending / "pack-copy.md").write_text(GARMENT_MD, encoding="utf-8")
 
             reg = Registry(Path(td) / "r.sqlite3")
             pipe = pipeline.LocalPipeline(type("A", (), {
@@ -357,14 +358,38 @@ class PipelineTests(unittest.TestCase):
             stats = pipe.run_pass()
             self.assertEqual(stats["completed"], 2)   # pack + duplicate copy
             self.assertEqual(stats["failed"], 1)      # bad.txt
-            self.assertTrue((root / "completed" / "pack.md").exists())
-            self.assertTrue((root / "completed" / "pack-copy.md").exists())
-            self.assertTrue((root / "failed" / "bad.txt").exists())
-            self.assertTrue((root / "failed" / "bad.txt.error.log").exists())
+            self.assertTrue((root / pipeline.COMPLETED_DIRNAME / "pack.md").exists())
+            self.assertTrue((root / pipeline.COMPLETED_DIRNAME / "pack-copy.md").exists())
+            self.assertTrue((root / pipeline.FAILED_DIRNAME / "bad.txt").exists())
+            self.assertTrue((root / pipeline.FAILED_DIRNAME / "bad.txt.error.log").exists())
             self.assertEqual(reg.stats().get("completed"), 1)  # one distinct hash
             self.assertEqual(reg.stats().get("failed"), 1)
             # second pass: nothing left pending -> resumable no-op
             self.assertEqual(pipe.run_pass()["seen"], 0)
+            reg.close()
+
+    def test_local_dry_run_changes_nothing(self):
+        import ingest as pipeline
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "corpus"
+            pending = root / pipeline.PENDING_DIRNAME
+            pending.mkdir(parents=True)
+            (pending / "pack.md").write_text(GARMENT_MD, encoding="utf-8")
+            (pending / "notes.txt").write_text("hello", encoding="utf-8")
+
+            reg = Registry(Path(td) / "r.sqlite3")
+            pipe = pipeline.LocalPipeline(type("A", (), {
+                "local_root": str(root), "verbose": False, "strict": False,
+                "require_embeddings": False, "supabase_url": None,
+                "limit": 0, "dry_run": True})(), reg)
+            pipeline.setup_logging(False)
+            stats = pipe.run_pass()
+            self.assertEqual(stats["seen"], 2)
+            self.assertEqual(stats["completed"], 0)
+            self.assertEqual(stats["failed"], 0)
+            self.assertTrue((pending / "pack.md").exists())  # untouched
+            self.assertEqual(list((root / pipeline.COMPLETED_DIRNAME).iterdir()), [])
             reg.close()
 
 

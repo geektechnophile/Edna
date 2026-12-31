@@ -20,7 +20,7 @@ External-agent integration: [mcp_server/CLIENT_GUIDE.md](mcp_server/CLIENT_GUIDE
 | 2 | Brain server | `avatar-ui/server/edna_avatar_server.py` | WebSocket brain behind the UI: RAG answer via `rag/agent.py`, image analysis (VLM + OCR + CLIP), voice/audio WS | **8765** (internal in Docker) | `python avatar-ui/server/edna_avatar_server.py` |
 | 3 | MCP server | `mcp_server/edna_mcp_server.py` | Exposes Edna tools (`ask_edna`, `search_corpus`, `analyze_image`, `ingest_drive_pending`, `ingestion_status`, `edna_health`) to other agents | **8766** (`EDNA_MCP_PORT`) or stdio | `python mcp_server/edna_mcp_server.py --transport streamable-http` |
 | 4 | RAG pipeline | `rag/` | One-time jobs: load seed docs → chunk → embed (BGE-M3) → index into Supabase pgvector; `agent.py` CLI = the same brain without UI | — (jobs) | `load_documents.py → chunker.py → embedder.py → load_chunks.py` |
-| 5 | Ingestion pipeline | `ingestion/ingest.py` | Incremental Google Drive → corpus jobs: PENDING → extract/OCR/CLIP-embed → index → COMPLETED/FAILED with SHA-256 registry | — (job) | `python ingestion/ingest.py [--dry-run]` |
+| 5 | Ingestion pipeline | `ingestion/ingest.py` | Incremental local-folder → corpus jobs: PENDING FILES FOR CORPUS → extract/OCR/CLIP-embed → index → COMPLETED/FAILED FILES FOR CORPUS with SHA-256 registry | — (job) | `python ingestion/ingest.py [--dry-run]` |
 | 6 | Corpus data | `garment-knowledge/en/`, `garment-knowledge/te/` | 10 English + 10 Telugu topic documents (design brief → costing) | — | loaded by component 4 |
 | 7 | Examples | `mcp_server/examples/` | Smoke clients for other projects: `python_client.py`, `langchain_agent.py`, `edna_connector.py` | — | see CLIENT_GUIDE |
 | 8 | Dev tools | `avatar-ui/tools/` | `make-sw.mjs` (PWA service worker, runs at UI build), `check-offline.mjs`, Blender rig audit tools | — | `npm run check:offline` |
@@ -29,7 +29,7 @@ External-agent integration: [mcp_server/CLIENT_GUIDE.md](mcp_server/CLIENT_GUIDE
 
 Startup order: **Supabase → schemas → corpus load (one-time) → Ollama models →
 build → start services → open UI / connect agent.** Ingestion (5) can run
-any time after the database + Drive credentials exist.
+any time after the database schemas are applied (local folders — no cloud account needed).
 
 ## 2. Prerequisites (host)
 
@@ -43,7 +43,7 @@ any time after the database + Drive credentials exist.
 | Node 22 + npm | native UI dev/build | Docker path builds the UI for you |
 | `psql` | applying DB schemas (§4) | or use Supabase SQL editor |
 | `tesseract-ocr` | ingestion OCR (native only) | Docker image includes it |
-| Google service-account JSON | Drive ingestion only | share the 3 corpus folders with its `client_email` (see `ingestion/README.md`) |
+| Google service-account JSON | legacy Drive ingestion only (`--source drive`) | default ingestion is local folders — no Google account needed |
 
 No GPU required — everything runs on CPU (LLM/embedding calls are slower,
 hence the long client timeouts in the examples).
@@ -66,8 +66,9 @@ cp avatar-ui/.env.example avatar-ui/.env   # then edit
 | `EDNA_MCP_TOKEN` | MCP server | unset = open | **set this** if 8766 is reachable beyond localhost: `openssl rand -hex 32` |
 | `EDNA_MCP_PORT` | compose | `8766` | host port publishing the MCP endpoint |
 | `AVATAR_UI_PORT` | compose | `8090` | host port for the UI |
-| `GOOGLE_APPLICATION_CREDENTIALS` | ingestion | `/secrets/gcp-drive.json` (Docker mount) | or `GOOGLE_DRIVE_ACCESS_TOKEN` |
-| `CORPUS_PENDING_FOLDER_ID` / `_COMPLETED_` / `_FAILED_` | ingestion | built-in defaults | override only for different Drive folders |
+| `CORPUS_HOST_DIR` | compose (ingestion) | `./corpus` | host corpus root bind-mounted at `/corpus`; Windows: `D:/CORPUS` |
+| `CORPUS_LOCAL_ROOT` / `CORPUS_PENDING_DIR` etc. | ingestion (native) | auto-detect (`/corpus`, `/mnt/d/CORPUS`, `D:\CORPUS`) | per-folder overrides exist for all four folders |
+| `GOOGLE_APPLICATION_CREDENTIALS` | ingestion (legacy `--source drive` only) | — | Drive mode only; local folders are the default |
 | `EDNA_RAG_K` | MCP `ask_edna` | `6` | chunks retrieved per question |
 
 Native-only (not in `.env.example`): brain bind `EDNA_AVATAR_HOST` /
@@ -75,10 +76,14 @@ Native-only (not in `.env.example`): brain bind `EDNA_AVATAR_HOST` /
 `EDNA_AUDIO_PORT` (default `8766` — see §9 clash note), MCP stdio/HTTP
 `EDNA_MCP_TRANSPORT` / `EDNA_MCP_HOST`, `EDNA_MCP_STUB=1` canned MCP demo.
 
-Optional Drive key wiring (ingestion in Docker): put the service-account JSON
-at `avatar-ui/gcp-drive.json` (gitignored), set
-`GOOGLE_APPLICATION_CREDENTIALS=/secrets/gcp-drive.json`, and mount
-`./gcp-drive.json:/secrets/gcp-drive.json:ro` on the `mcp`/`server` services.
+Ingestion folders (default): the pipeline watches `PENDING FILES FOR CORPUS`
+under the corpus root — `D:\CORPUS` on the operator's Windows host (set
+`CORPUS_HOST_DIR=D:/CORPUS` in `avatar-ui/.env`; mounted at `/corpus`),
+`/mnt/d/CORPUS` for native WSL runs, `/corpus` in Docker. Completed files
+move to `COMPLETED FILES FOR CORPUS`, failures to `FAILED FILES FOR CORPUS`
+(+ `<name>.error.log`); `Garment Knowledge Corpus` is the manual/reference
+sibling (not auto-processed). Legacy Google Drive mode: `--source drive`
+with `GOOGLE_APPLICATION_CREDENTIALS`/`GOOGLE_DRIVE_ACCESS_TOKEN`.
 
 ## 4. Database setup (one-time)
 
@@ -166,11 +171,15 @@ npm run build                                      # production bundle → dist/
 npm run preview                                    # serve the build locally
 ```
 
-**6.5 Drive ingestion job** (any time; needs §3 Drive credentials + schema):
+**6.5 Corpus ingestion job** (any time; needs §4 schemas; local folders by default):
 ```bash
 pip install -r ingestion/requirements.txt
-GOOGLE_APPLICATION_CREDENTIALS=/path/gcp-drive.json python ingestion/ingest.py --dry-run
-GOOGLE_APPLICATION_CREDENTIALS=/path/gcp-drive.json python ingestion/ingest.py
+# WSL native (Windows D: drive mounted): root auto-detects /mnt/d/CORPUS
+python ingestion/ingest.py --dry-run      # list PENDING FILES FOR CORPUS, change nothing
+python ingestion/ingest.py                # one pass: PENDING → index → COMPLETED/FAILED
+# explicit root / legacy Drive mode:
+python ingestion/ingest.py --local-root /mnt/d/CORPUS
+python ingestion/ingest.py --source drive   # needs GOOGLE_APPLICATION_CREDENTIALS (see ingestion/README.md)
 ```
 
 Client examples (`mcp_server/examples/`) run in the *caller's* venv — see
@@ -236,7 +245,7 @@ docker compose restart mcp                    # after .env token change
 | UI change not visible | service worker cache → unregister SW / hard-refresh; rebuild `ui` |
 | First build very slow | normal — downloads base images + wheels once; cache makes rebuilds fast |
 | Native: brain + MCP both on 8766 | brain audio twin defaults to `EDNA_AUDIO_PORT=8766` → set the brain's to `8767` when MCP HTTP runs locally too |
-| Drive ingestion 401s | expired OAuth/service-account creds → service-account JSON + share folders (see `ingestion/README.md`) |
+| Ingestion finds no files / moves fail | check `CORPUS_HOST_DIR` mount + that files are in `PENDING FILES FOR CORPUS` (see `ingestion/README.md`) |
 | `inserted 0 chunks` warning | documents table empty → run `load_documents.py` before `load_chunks.py` |
 
 ## 12. Repository layout

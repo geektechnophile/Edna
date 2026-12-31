@@ -1,14 +1,17 @@
 # Corpus ingestion pipeline
 
 Automated, incremental ingestion of new source files into the Garment
-Knowledge Corpus. It watches the Google Drive folder
-**`/PENDING FILES FOR CORPUS`** (id `1fU4SWfgfGgAAXm_o04mkZr-4strzWKFC`),
-and for every new file: hashes it (SHA-256), extracts structured garment
-knowledge, validates, chunks + embeds + indexes it into the corpus store,
-and only then moves the original into **`/COMPLETED FILES FOR CORPUS`**
-(id `19zBcbMJhNH9iH16Anjvwr6L5ozgoN6TV`). Failures land in
-**`/FAILED FILES FOR CORPUS`** (id `17_2ARea4uVnaIBw98WQA4MKWbYiIZerH`)
-with a `<filename>.error.log` beside them. Re-running is always safe.
+Knowledge Corpus. It watches the local folder
+**`PENDING FILES FOR CORPUS`** under the corpus root — **`D:\CORPUS`** on
+the operator's Windows host (WSL: `/mnt/d/CORPUS`; Docker: `/corpus`
+bind-mounted from `CORPUS_HOST_DIR`) — and for every new file: hashes it
+(SHA-256), extracts structured garment knowledge, validates, chunks +
+embeds + indexes it into the corpus store, and only then moves the
+original into **`COMPLETED FILES FOR CORPUS`**. Failures land in
+**`FAILED FILES FOR CORPUS`** with a `<filename>.error.log` beside them.
+The sibling **`Garment Knowledge Corpus`** folder is the manual/reference
+tree (created if missing; not auto-processed — drop files into PENDING to
+ingest them). Re-running is always safe.
 
 ## Formats
 
@@ -99,29 +102,42 @@ is retried once with `batch_size=1` (on CPU if needed).
 
 ## Run it
 
+Local folders are the default (no Google account, no credentials):
+
 ```bash
-export GOOGLE_DRIVE_ACCESS_TOKEN=$(gcloud auth print-access-token)  # or GOOGLE_APPLICATION_CREDENTIALS=/path/service-account.json (shared onto the folders)
 export SUPABASE_DB_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'  # local Supabase; for cloud use the full Session-pooler URL from Project Settings → Database, quoted, with real ref/password
 cd ingestion
 pip install -r requirements.txt
 psql "$SUPABASE_DB_URL" -f schema.sql   # visual tables + registry columns (idempotent)
 
-python ingest.py --dry-run     # list PENDING, change nothing
+python ingest.py --dry-run     # list PENDING FILES FOR CORPUS, change nothing
 python ingest.py               # one pass
 python ingest.py --watch --interval 30 --verbose   # continuous, DEBUG logs
 python ingest.py --requeue-failed
 ```
 
-Local-directory mode (identical semantics, filesystem moves) — useful
-for testing or pre-staged files:
+Corpus root resolution (first match wins): `--local-root` flag →
+`CORPUS_LOCAL_ROOT` env → auto-detect `/corpus` (Docker mount),
+`/mnt/d/CORPUS` (WSL → Windows D:), `D:\CORPUS` (native Windows).
+Single folders can be overridden with `CORPUS_PENDING_DIR`,
+`CORPUS_COMPLETED_DIR`, `CORPUS_FAILED_DIR`, `CORPUS_KNOWLEDGE_DIR`.
+In Docker, the host folder is bind-mounted via `CORPUS_HOST_DIR` in
+`avatar-ui/.env` (Windows Docker Desktop: `CORPUS_HOST_DIR=D:/CORPUS`),
+e.g. `docker compose run --rm mcp python ingestion/ingest.py --dry-run`
+from `avatar-ui/`.
+
+Legacy Google Drive mode (previous default; still supported):
 
 ```bash
-python ingest.py --local-root ./corpus-root   # corpus-root/{pending,completed,failed}
+export GOOGLE_DRIVE_ACCESS_TOKEN=$(gcloud auth print-access-token)  # or GOOGLE_APPLICATION_CREDENTIALS=/path/service-account.json (shared onto the folders)
+python ingest.py --source drive            # Drive PENDING → COMPLETED/FAILED by folder ID
+# folder IDs default to the project's PENDING/COMPLETED/FAILED folders;
+# override with CORPUS_PENDING_FOLDER_ID etc. (see drive_client.py)
 ```
 
 Logs: console + `ingestion/logs/ingest.log` (INFO/DEBUG/ERROR per file).
-Tests: `python ../tests/test_ingestion.py` (20 tests, stdlib-only OK).
+Tests: `python ../tests/test_ingestion.py` (stdlib-only OK).
 
-Current PENDING contents at build time: two EPUBs of *Metric Pattern
-Cutting for Menswear* and the Aldrich *Metric Pattern Cutting for
-Women's Wear* PDF — they will be ingested on the first credentialed run.
+Drop supported files (PDF, EPUB, DOCX, TXT, MD, images, SVG/DXF, …) into
+PENDING FILES FOR CORPUS and run a pass — they are moved to COMPLETED
+(or FAILED + error log) automatically.

@@ -27,7 +27,7 @@ doc-09 persona prompt → local Ollama LLM → cited answer in EN or TE
 | [rag/README.md](rag/README.md) | Full deployment guide (cloud or local Supabase, WSL2 fixes, troubleshooting) |
 | `avatar-ui/` | Animated 3D avatar front end (from the JINX project) + the Python WebSocket server that answers it through `rag/agent.py` — the graphical alternative to the CLI agent |
 | [avatar-ui/README.md](avatar-ui/README.md) | Avatar runbook: server + UI commands, voice notes, configuration |
-| `ingestion/` | Incremental Drive→corpus ingestion pipeline: watches `/PENDING FILES FOR CORPUS`, SHA-256 registry, structured garment extraction, visual ingestion (embedded images, OCR, CLIP embeddings, SVG/DXF geometry + validation), chunk/embed/index, atomic move to COMPLETED / FAILED with error logs |
+| `ingestion/` | Incremental local-folder→corpus ingestion pipeline: watches `PENDING FILES FOR CORPUS` under the corpus root (`D:\CORPUS` on Windows), SHA-256 registry, structured garment extraction, visual ingestion (embedded images, OCR, CLIP embeddings, SVG/DXF geometry + validation), chunk/embed/index, atomic move to COMPLETED / FAILED with error logs |
 | [ingestion/README.md](ingestion/README.md) | Pipeline usage, state machine, resume/retry semantics |
 | `mcp_server/` | MCP server exposing Edna to other agents as tools (`ask_edna`, `search_corpus`, `analyze_image`, `ingest_drive_pending`, `ingestion_status`, `edna_health`) over stdio or streamable HTTP — see [mcp_server/README.md](mcp_server/README.md) |
 | [DEPLOY.md](DEPLOY.md) | Complete build & deploy runbook (Docker): backend + frontend + MCP, corpus loading, verification, day-2 ops |

@@ -26,6 +26,7 @@ services:
     #   - "127.0.0.1:8765:8765"
     volumes:
       - hf-cache:/root/.cache/huggingface   # CLIP/BGE model downloads survive rebuilds
+      - ${CORPUS_HOST_DIR:-./corpus}:/corpus  # local ingestion folders (D:\CORPUS on Windows)
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 2).close()"]
       interval: 10s
@@ -49,6 +50,10 @@ services:
       - "${EDNA_MCP_PORT:-8766}:8766"
     volumes:
       - hf-cache:/root/.cache/huggingface
+      # Local corpus folders for ingestion (PENDING/COMPLETED/FAILED FILES
+      # FOR CORPUS + Garment Knowledge Corpus); set CORPUS_HOST_DIR in .env,
+      # e.g. D:/CORPUS on Windows (Docker Desktop) — see ingestion/README.md.
+      - ${CORPUS_HOST_DIR:-./corpus}:/corpus
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8766), 2).close()"]
       interval: 10s

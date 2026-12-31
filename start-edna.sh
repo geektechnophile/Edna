@@ -84,6 +84,11 @@ if ! grep -qE '^EDNA_MCP_TOKEN=.+' .env; then
   echo "UNAUTHENTICATED. Fine on localhost; set a token before exposing port ${MCP_PORT}." >&2
 fi
 
+if ! grep -qE '^CORPUS_HOST_DIR=.+' .env; then
+  echo "NOTE: CORPUS_HOST_DIR is not set in avatar-ui/.env — ingestion will use ./corpus (avatar-ui/corpus)." >&2
+  echo "For the Windows corpus folder add: CORPUS_HOST_DIR=D:/CORPUS   (see BUILD_AND_RUN.md)" >&2
+fi
+
 # --- build + start ----------------------------------------------------------
 if [ "$SKIP_BUILD" -eq 1 ]; then
   echo "==> docker compose up -d (skip build)"

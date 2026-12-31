@@ -17,5 +17,8 @@ ingestion/registry.sqlite3
 ingestion/out/
 ingestion/logs/
 
-# Google service-account key for Drive ingestion — never commit
+# Google service-account key for legacy Drive ingestion — never commit
 gcp-drive.json
+
+# local corpus bind-mount placeholder (CORPUS_HOST_DIR default ./corpus)
+avatar-ui/corpus/

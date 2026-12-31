@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Automated, incremental ingestion pipeline for the Garment Knowledge Corpus.
 
-Watches (polls) — or runs once against — the Google Drive folder
-``/PENDING FILES FOR CORPUS`` and, for every new file:
+Watches (polls) — or runs once against — the local folder
+``PENDING FILES FOR CORPUS`` under the corpus root (``D:\\CORPUS`` on the
+operator's Windows host; ``/mnt/d/CORPUS`` in WSL; ``/corpus`` in Docker)
+and, for every new file:
 
   1. SHA-256 hashes the content and consults the registry; previously
      ingested files and exact duplicates are skipped.
@@ -13,25 +15,32 @@ Watches (polls) — or runs once against — the Google Drive folder
   3. Validates the extraction, chunks it, embeds it (BAAI/bge-m3) and
      indexes it into Supabase garment_knowledge_documents/chunks
      (or ingestion/out/*.chunks.jsonl when no DB is configured).
-  4. ONLY THEN moves the file to /COMPLETED FILES FOR CORPUS (original
+  4. ONLY THEN moves the file to COMPLETED FILES FOR CORPUS (original
      filename preserved; timestamp suffix on conflict) and marks the
      registry row completed.
   Failures at any stage: registry row -> failed (attempts+1, error kept),
-  file -> /FAILED FILES FOR CORPUS plus a ``<name>.error.log`` upload,
+  file -> FAILED FILES FOR CORPUS plus a ``<name>.error.log`` file,
   ERROR logged. Re-running the pipeline is always safe: indexed hashes
   are resumed at the move step, failed files can be requeued with
-  --requeue-failed.
+  --requeue-failed. The sibling ``Garment Knowledge Corpus`` folder is
+  the manual/reference tree (created if missing; not auto-processed —
+  drop files into PENDING FILES FOR CORPUS to ingest them).
 
 Usage:
-  python ingest.py                      # one pass over Drive PENDING
+  python ingest.py                      # one pass over local PENDING
   python ingest.py --watch              # poll every 30s forever
   python ingest.py --watch --interval 10 --verbose
   python ingest.py --dry-run            # list only, change nothing
-  python ingest.py --local-root ./corpus-root   # local pending/completed/failed tree
+  python ingest.py --local-root ./CORPUS   # explicit root (see Env)
   python ingest.py --requeue-failed     # FAILED -> PENDING, reset registry
+  python ingest.py --source drive       # legacy Google Drive mode
 
-Env: GOOGLE_DRIVE_ACCESS_TOKEN or GOOGLE_APPLICATION_CREDENTIALS;
-     SUPABASE_DB_URL (optional); CORPUS_*_FOLDER_ID overrides.
+Env: CORPUS_LOCAL_ROOT (optional; else auto-detect /corpus, /mnt/d/CORPUS,
+     D:\\CORPUS); CORPUS_PENDING_DIR / CORPUS_COMPLETED_DIR /
+     CORPUS_FAILED_DIR / CORPUS_KNOWLEDGE_DIR override single folders;
+     SUPABASE_DB_URL (optional). Legacy Drive mode (--source drive) uses
+     GOOGLE_DRIVE_ACCESS_TOKEN / GOOGLE_APPLICATION_CREDENTIALS and
+     CORPUS_*_FOLDER_ID overrides.
 """
 import argparse
 import logging
@@ -300,15 +309,50 @@ class DrivePipeline:
 
 # ── Local directory source (same semantics, filesystem moves) ───────
 
+PENDING_DIRNAME = "PENDING FILES FOR CORPUS"
+COMPLETED_DIRNAME = "COMPLETED FILES FOR CORPUS"
+FAILED_DIRNAME = "FAILED FILES FOR CORPUS"
+KNOWLEDGE_DIRNAME = "Garment Knowledge Corpus"
+
+
+def default_local_root() -> Path:
+    """Corpus root when neither --local-root nor CORPUS_LOCAL_ROOT is set.
+
+    Order: Docker bind-mount (/corpus), WSL access to the Windows D: drive
+    (/mnt/d/CORPUS), native Windows (D:\\CORPUS). Falls back to /corpus
+    (LocalPipeline creates the subfolders there)."""
+    env = os.environ.get("CORPUS_LOCAL_ROOT")
+    if env:
+        return Path(env)
+    for cand in (Path("/corpus"), Path("/mnt/d/CORPUS"), Path("D:/CORPUS")):
+        try:
+            if cand.is_dir():
+                return cand
+        except OSError:
+            pass
+    return Path("/corpus")
+
+
 class LocalPipeline:
     def __init__(self, args, registry):
         self.args = args
         self.registry = registry
-        root = Path(args.local_root)
-        self.pending, self.completed, self.failed = (
-            root / "pending", root / "completed", root / "failed")
-        for d in (self.pending, self.completed, self.failed):
+        root = Path(args.local_root) if getattr(args, "local_root", None) \
+            else default_local_root()
+        self.root = root
+        self.pending = Path(os.environ.get("CORPUS_PENDING_DIR")
+                            or root / PENDING_DIRNAME)
+        self.completed = Path(os.environ.get("CORPUS_COMPLETED_DIR")
+                              or root / COMPLETED_DIRNAME)
+        self.failed = Path(os.environ.get("CORPUS_FAILED_DIR")
+                           or root / FAILED_DIRNAME)
+        self.knowledge = Path(os.environ.get("CORPUS_KNOWLEDGE_DIR")
+                              or root / KNOWLEDGE_DIRNAME)
+        for d in (self.pending, self.completed, self.failed, self.knowledge):
             d.mkdir(parents=True, exist_ok=True)
+        log.debug("local folders root=%s pending=%s completed=%s failed=%s "
+                  "knowledge=%s", root, self.pending, self.completed,
+                  self.failed, self.knowledge)
 
     @staticmethod
     def _free_name(dest: Path, name: str) -> str:
@@ -319,8 +363,15 @@ class LocalPipeline:
         stats = {"seen": 0, "completed": 0, "failed": 0, "skipped": 0}
         files = sorted(p for p in self.pending.iterdir()
                        if p.is_file() and not p.name.startswith(".")
+                       and not p.name.startswith("~$")  # Windows Office lock files
                        and p.suffix.lower() in parsers.SUPPORTED_EXTENSIONS)
         log.info("local PENDING %s: %d file(s)", self.pending, len(files))
+        if getattr(self.args, "dry_run", False):
+            for p in files:
+                log.info("  [dry-run] would consider %s (%s bytes)",
+                         p.name, p.stat().st_size)
+            stats["seen"] = len(files)
+            return stats
         for path in files:
             if self.args.limit and stats["seen"] >= self.args.limit:
                 break
@@ -395,7 +446,10 @@ def main(argv=None):
                     help="directory for extracted visual artifacts")
     ap.add_argument("--strict-visual", action="store_true",
                     help="route file to FAILED if any visual stage records an error")
-    ap.add_argument("--local-root", help="local mode: <root>/{pending,completed,failed}")
+    ap.add_argument("--local-root", help="local corpus root (default: $CORPUS_LOCAL_ROOT or auto-detected /corpus, /mnt/d/CORPUS, D:\\CORPUS); expects PENDING/COMPLETED/FAILED FILES FOR CORPUS + Garment Knowledge Corpus subfolders")
+    ap.add_argument("--source", choices=["local", "drive"],
+                    default=os.environ.get("INGEST_SOURCE", "local"),
+                    help="local folders (default) or legacy Google Drive")
     ap.add_argument("--registry-db", default=None, help="SQLite registry path")
     ap.add_argument("--supabase-url", default=os.environ.get("SUPABASE_DB_URL"))
     ap.add_argument("--service-account", default=None)
@@ -411,7 +465,8 @@ def main(argv=None):
     setup_logging(args.verbose)
     registry = Registry(Path(args.registry_db) if args.registry_db else None,
                         supabase_url=args.supabase_url)
-    pipeline = (LocalPipeline(args, registry) if args.local_root
+    use_local = args.source == "local" or bool(args.local_root)
+    pipeline = (LocalPipeline(args, registry) if use_local
                 else DrivePipeline(args, registry))
 
     if args.requeue_failed:

@@ -11,7 +11,7 @@ separately can call Edna and compose its results into its own task flow.
 | `ask_edna(question, lang?)` | Full cited answer from the corpus (BGE-M3 → Supabase pgvector → Ollama persona). Returns `answer`, `lang` (`en`/`te`), `sources`, `retrieved`. |
 | `search_corpus(query, top_k=6, lang?)` | Retrieval only — nearest chunks with slug/heading/text/similarity. No LLM call. |
 | `analyze_image(image_base64, mime, question?)` | Vision description + OCR + CLIP neighbours + grounded answer for a garment photo/label/diagram (max 8 MB). |
-| `ingest_drive_pending(dry_run?, limit?)` | Runs one Drive ingestion pass (PENDING → COMPLETED/FAILED) via the existing `ingestion/ingest.py` CLI. Synchronous — allow a long client timeout. |
+| `ingest_drive_pending(dry_run?, limit?)` | Runs one local-folder ingestion pass (PENDING FILES FOR CORPUS → COMPLETED/FAILED under the corpus root) via the existing `ingestion/ingest.py` CLI. Synchronous — allow a long client timeout. |
 | `ingestion_status()` | Registry counts by status + currently failed files. |
 | `edna_health()` | Tool list + config presence (Supabase/Ollama/auth) for capability checks. |
 

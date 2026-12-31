@@ -139,16 +139,17 @@ docker compose build --no-cache && docker compose up -d   # full clean rebuild
 from the service-worker cache: hard-refresh (Ctrl+Shift+R) or DevTools →
 Application → Service workers → **Unregister**, then reload.
 
-**Corpus refresh** (after editing `garment-knowledge/` docs or adding Drive
+**Corpus refresh** (after editing `garment-knowledge/` docs or adding corpus
 files): re-run Step 5 (`load_documents` only needed for new/renamed docs;
 day-to-day: `chunker.py && embedder.py && load_chunks.py`).
 
-**Drive ingestion (optional):** give the MCP `ingest_drive_pending` tool —
-or host-side `python ingestion/ingest.py` — Google credentials
-(`GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json` or
-`GOOGLE_DRIVE_ACCESS_TOKEN=…`). Folder IDs default to the project's
-PENDING/COMPLETED/FAILED folders and can be overridden with
-`CORPUS_PENDING_FOLDER_ID` etc. See `ingestion/README.md`.
+**Corpus ingestion (optional):** drop files into `PENDING FILES FOR CORPUS`
+under your corpus root (`D:\CORPUS` on Windows — set `CORPUS_HOST_DIR` in
+`avatar-ui/.env`, mounted at `/corpus` in the containers), then run a pass
+via the MCP `ingest_drive_pending` tool or `python ingestion/ingest.py`
+(`--dry-run` to preview). Files move to COMPLETED/FAILED FILES FOR CORPUS.
+Legacy Google Drive mode: `--source drive` + credentials. See
+`ingestion/README.md`.
 
 ## Troubleshooting quick hits
 
