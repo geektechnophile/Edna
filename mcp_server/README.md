@@ -77,6 +77,13 @@ Streamable HTTP (deployed Edna, remote agent):
 Programmatic clients just need the standard MCP client session
 (`list_tools` → `call_tool("ask_edna", {"question": "..."})`).
 
+## Calling Edna from your agent
+
+External-agent integration guide (connection options for Python/TypeScript/
+LangChain/config clients, per-tool parameters and errors, security):
+**[CLIENT_GUIDE.md](CLIENT_GUIDE.md)** — with a runnable reference client in
+[`examples/python_client.py`](examples/python_client.py).
+
 ## Notes
 
 - **Auth:** with `EDNA_MCP_TOKEN` set, HTTP requires
