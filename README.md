@@ -31,6 +31,7 @@ doc-09 persona prompt → local Ollama LLM → cited answer in EN or TE
 | [ingestion/README.md](ingestion/README.md) | Pipeline usage, state machine, resume/retry semantics |
 | `mcp_server/` | MCP server exposing Edna to other agents as tools (`ask_edna`, `search_corpus`, `analyze_image`, `ingest_drive_pending`, `ingestion_status`, `edna_health`) over stdio or streamable HTTP — see [mcp_server/README.md](mcp_server/README.md) |
 | [DEPLOY.md](DEPLOY.md) | Complete build & deploy runbook (Docker): backend + frontend + MCP, corpus loading, verification, day-2 ops |
+| [BUILD_AND_RUN.md](BUILD_AND_RUN.md) | Every component: build & run map (Docker or native), env reference, verification checklist — whole stack via `./start-edna.sh` / `./stop-edna.sh` (repo root) |
 
 ## Knowledge corpus
 

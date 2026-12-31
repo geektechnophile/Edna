@@ -12,6 +12,10 @@ Staying **on the host** (not containers): **Ollama** (LLM) and **Supabase**
 (database) — containers reach them via `host.docker.internal`. HuggingFace
 models (BGE-M3, CLIP) download into the persistent `hf-cache` volume.
 
+**Shortcut:** from the repo root, `./start-edna.sh` builds + starts everything
+and `./stop-edna.sh` stops it. Full component map (Docker + native, incl. the
+RAG/ingestion jobs and tests): [BUILD_AND_RUN.md](BUILD_AND_RUN.md).
+
 ## Prerequisites (host)
 
 - Docker Engine + Compose v2 — check: `docker --version && docker compose version`
