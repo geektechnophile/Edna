@@ -15,13 +15,18 @@ re-ingested. A hash in {failed} is retried only when the file is moved
 back to PENDING (see ingest.py --requeue-failed).
 """
 import hashlib
+import os
 import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_DB = HERE / "registry.sqlite3"
+# EDNA_REGISTRY_DB lets Docker point every consumer (one-off ingest
+# passes, --requeue-failed, MCP ingestion_status) at one shared file —
+# compose mounts the ingest-data volume there; without it each one-off
+# container would start with an empty, throwaway registry.
+DEFAULT_DB = Path(os.environ.get("EDNA_REGISTRY_DB") or HERE / "registry.sqlite3")
 
 DONE_STATES = {"indexed", "completed"}
 

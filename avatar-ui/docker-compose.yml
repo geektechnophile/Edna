@@ -15,6 +15,8 @@ services:
       dockerfile: avatar-ui/server/Dockerfile
     env_file:
       - .env
+    environment:
+      - EDNA_REGISTRY_DB=/app/ingestion/data/registry.sqlite3
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # No host port published by default: the UI reaches this server over
@@ -27,6 +29,7 @@ services:
     volumes:
       - hf-cache:/root/.cache/huggingface   # CLIP/BGE model downloads survive rebuilds
       - ${CORPUS_HOST_DIR:-./corpus}:/corpus  # local ingestion folders (D:\CORPUS on Windows)
+      - ingest-data:/app/ingestion/data   # shared ingestion registry (all one-off runs + MCP status)
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8765), 2).close()"]
       interval: 10s
@@ -44,6 +47,8 @@ services:
     command: ["python", "mcp_server/edna_mcp_server.py", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8766"]
     env_file:
       - .env
+    environment:
+      - EDNA_REGISTRY_DB=/app/ingestion/data/registry.sqlite3
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -54,6 +59,7 @@ services:
       # FOR CORPUS + Garment Knowledge Corpus); set CORPUS_HOST_DIR in .env,
       # Windows Docker Desktop: D:/CORPUS from PowerShell, /mnt/d/CORPUS from WSL2 — see ingestion/README.md.
       - ${CORPUS_HOST_DIR:-./corpus}:/corpus
+      - ingest-data:/app/ingestion/data   # shared ingestion registry (all one-off runs + MCP status)
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8766), 2).close()"]
       interval: 10s
@@ -72,3 +78,4 @@ services:
 
 volumes:
   hf-cache:
+  ingest-data:

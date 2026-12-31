@@ -161,7 +161,8 @@ def tool_ingestion_status() -> dict:
     per-status document counts and the currently FAILED files (filename +
     error) so an agent can decide whether to requeue/retry. Note the
     registry file lives where the server runs (ingestion/registry.sqlite3
-    or $EDNA_REGISTRY_DB); in Docker it is container-local unless mounted."""
+    or $EDNA_REGISTRY_DB); in Docker it sits on the ingest-data volume
+    so one-off ingestion passes and this tool share state."""
     if _stub():
         return {"counts": {}, "failed": [], "stub": True}
     import registry as R  # ingestion/registry.py

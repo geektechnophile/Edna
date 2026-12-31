@@ -82,6 +82,11 @@ any stage ──error──► failed (attempts+1, error kept)
   (`name-20261229T120000Z.ext`), original name otherwise preserved.
 - `--requeue-failed` moves FAILED files back to PENDING and resets
   their registry rows for another attempt.
+- In Docker the registry lives on the `ingest-data` volume
+  (`EDNA_REGISTRY_DB=/app/ingestion/data/registry.sqlite3`, set in
+  compose) so one-off `docker compose run` passes, `--requeue-failed`,
+  and the MCP `ingestion_status` tool all share one registry. Without
+  it each one-off container would start with an empty registry.
 
 ## Indexing
 
