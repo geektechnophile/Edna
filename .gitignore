@@ -16,3 +16,6 @@ avatar-ui/.env
 ingestion/registry.sqlite3
 ingestion/out/
 ingestion/logs/
+
+# Google service-account key for Drive ingestion — never commit
+gcp-drive.json
