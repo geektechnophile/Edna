@@ -7,6 +7,9 @@
 avatar-ui/node_modules
 avatar-ui/dist
 avatar-ui/tools
+avatar-ui/public
+avatar-ui/src
+avatar-ui/tests
 **/node_modules
 **/__pycache__
 **/.venv
