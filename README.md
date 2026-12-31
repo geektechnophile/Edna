@@ -30,6 +30,7 @@ doc-09 persona prompt → local Ollama LLM → cited answer in EN or TE
 | `ingestion/` | Incremental Drive→corpus ingestion pipeline: watches `/PENDING FILES FOR CORPUS`, SHA-256 registry, structured garment extraction, visual ingestion (embedded images, OCR, CLIP embeddings, SVG/DXF geometry + validation), chunk/embed/index, atomic move to COMPLETED / FAILED with error logs |
 | [ingestion/README.md](ingestion/README.md) | Pipeline usage, state machine, resume/retry semantics |
 | `mcp_server/` | MCP server exposing Edna to other agents as tools (`ask_edna`, `search_corpus`, `analyze_image`, `ingest_drive_pending`, `ingestion_status`, `edna_health`) over stdio or streamable HTTP — see [mcp_server/README.md](mcp_server/README.md) |
+| [DEPLOY.md](DEPLOY.md) | Complete build & deploy runbook (Docker): backend + frontend + MCP, corpus loading, verification, day-2 ops |
 
 ## Knowledge corpus
 

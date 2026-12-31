@@ -27,6 +27,9 @@ RUN pip install --index-url ${PYTORCH_INDEX_URL} torch \
 COPY rag/ ./rag/
 COPY avatar-ui/server/ ./avatar-ui/server/
 COPY mcp_server/ ./mcp_server/
+# Corpus markdown: lets chunker.py/load_documents.py run inside the
+# container (docker compose run server bash -c "...load_documents...").
+COPY garment-knowledge/ ./garment-knowledge/
 # Full ingestion package (avatar image analysis uses visuals.py; the MCP
 # server's ingest tool runs ingestion/ingest.py as a subprocess):
 COPY ingestion/ ./ingestion/
