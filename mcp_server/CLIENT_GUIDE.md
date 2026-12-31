@@ -139,6 +139,26 @@ ans = parse(await session.call_tool("ask_edna",
   check `edna_health.supabase_configured`, then Edna's corpus load
   (DEPLOY.md Step 5).
 
+## 5A. Continuous communication from another project
+
+For a long-running agent in a *separate* project, copy
+[`examples/edna_connector.py`](examples/edna_connector.py) into that project
+and instantiate it **once**. It holds one persistent MCP session with:
+
+- **Heartbeat** — background ping (`heartbeat_loop`) keeps the session warm
+  and detects dead connections early.
+- **Auto-reconnect** — if Edna's `mcp` service restarts, the next tool call
+  re-establishes the session with backoff and retries; no agent restart.
+- **Streaming turns** — `chat_stream(question, history)` yields answer text
+  as it is generated; pass the growing `history` for multi-turn continuity.
+- **Direct calls** — `await edna.call("search_corpus", {...})` anytime,
+  bypassing the LLM.
+
+Config is by env (`EDNA_MCP_URL`, `EDNA_MCP_TOKEN`) — put them in the other
+project's own `.env`. Smoke-test with `python edna_connector.py` (add
+`--agent` for an interactive chat). Non-Python projects use any MCP client
+SDK the same way: same URL + `Authorization: Bearer` header.
+
 ## 6. Security checklist
 
 - Always set `EDNA_MCP_TOKEN` when 8766 is reachable beyond your own host;
