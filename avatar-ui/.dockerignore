@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env
+*.log
+# NOTE: tools/ must NOT be excluded — `npm run build` runs
+# tools/make-sw.mjs (service-worker generator) as its last step.

@@ -138,6 +138,67 @@ def ollama_chat(question: str, context: str):
         return json.loads(resp.read())["message"]["content"]
 
 
+def retrieve_rows(question: str, lang: str = None, k: int = TOP_K_DEFAULT):
+    """Corpus retrieval only: embed + vector search, with cross-language
+    widening and trigram fallback (same policy as the CLI).
+
+    Returns (rows, lang). Raises RuntimeError when SUPABASE_DB_URL is
+    unset. Shared by answer_question() and the avatar server's image
+    analysis, which adds OCR/CLIP context around these rows.
+    """
+    url = os.environ.get("SUPABASE_DB_URL")
+    if not url:
+        raise RuntimeError("SUPABASE_DB_URL is not set (Supabase -> Settings -> "
+                           "Database -> connection string)")
+
+    lang = lang or detect_lang(question)
+    other = "te" if lang == "en" else "en"
+    qvec = embed_query(question)
+
+    conn = psycopg2.connect(url)
+    with conn:
+        with conn.cursor() as cur:
+            rows = vector_search(cur, lang, qvec, k)
+            best_sim = rows[0][4] if rows else 0.0
+            if best_sim < WEAK_SIM_THRESHOLD:  # widen language (identical TE content)
+                print(f"[retrieval] best similarity {best_sim:.2f} < {WEAK_SIM_THRESHOLD} "
+                      f"-> widening to '{other}'", file=sys.stderr)
+                rows = vector_search(cur, other, qvec, k)
+            if rows and rows[0][4] < WEAK_SIM_THRESHOLD:
+                print("[retrieval] still weak -> trigram keyword fallback", file=sys.stderr)
+                kw = trgm_fallback(cur, lang, question, k)
+                if kw:
+                    rows = kw
+    return rows, lang
+
+
+def answer_question(question: str, lang: str = None, k: int = TOP_K_DEFAULT) -> dict:
+    """Full RAG turn: retrieve corpus context, answer via Ollama.
+
+    Shared by the CLI below and the avatar server
+    (avatar-ui/server/edna_avatar_server.py). Returns
+    {"answer", "lang", "sources" (URLs found in context),
+    "retrieved" [(slug, heading, similarity), ...]}.
+    Raises RuntimeError with an actionable message when the corpus
+    database or the model backend is unavailable.
+    """
+    rows, lang = retrieve_rows(question, lang, k)
+    if not rows:
+        raise RuntimeError("no corpus chunks found - run chunker.py -> "
+                           "embedder.py -> load_chunks.py first")
+
+    context, sources = format_context(rows)
+    print(f"[retrieval] lang={lang}  top-similarity={rows[0][4]:.2f}  chunks={len(rows)}",
+          file=sys.stderr)
+    for slug, _l, heading, _c, sim in rows[:k]:
+        print(f"  {slug} \u00a7{heading}  ({sim:.2f})", file=sys.stderr)
+
+    answer = ollama_chat(question, context)
+    retrieved = [(slug, heading, sim) for slug, _l, heading, _c, sim in rows]
+    return {"answer": answer, "lang": lang, "sources": sources,
+            "retrieved": retrieved}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("question")
@@ -145,42 +206,15 @@ def main():
     ap.add_argument("-k", type=int, default=TOP_K_DEFAULT)
     args = ap.parse_args()
 
-    url = os.environ.get("SUPABASE_DB_URL")
-    if not url:
-        raise SystemExit("set SUPABASE_DB_URL (Supabase → Settings → Database → connection string)")
+    try:
+        result = answer_question(args.question, lang=args.lang, k=args.k)
+    except RuntimeError as e:
+        raise SystemExit(str(e))
 
-    lang = args.lang or detect_lang(args.question)
-    other = "te" if lang == "en" else "en"
-    qvec = embed_query(args.question)
-
-    conn = psycopg2.connect(url)
-    with conn:
-        with conn.cursor() as cur:
-            rows = vector_search(cur, lang, qvec, args.k)
-            best_sim = rows[0][4] if rows else 0.0
-            if best_sim < WEAK_SIM_THRESHOLD:  # widen language (identical TE content)
-                print(f"[retrieval] best similarity {best_sim:.2f} < {WEAK_SIM_THRESHOLD} "
-                      f"→ widening to '{other}'", file=sys.stderr)
-                rows = vector_search(cur, other, qvec, args.k)
-            if rows and rows[0][4] < WEAK_SIM_THRESHOLD:
-                print("[retrieval] still weak → trigram keyword fallback", file=sys.stderr)
-                kw = trgm_fallback(cur, lang, args.question, args.k)
-                if kw:
-                    rows = kw
-
-    if not rows:
-        raise SystemExit("no chunks found — run chunker.py → embedder.py → load_chunks.py first")
-
-    context, _ = format_context(rows)
-    print(f"[retrieval] lang={lang}  top-similarity={rows[0][4]:.2f}  chunks={len(rows)}", file=sys.stderr)
-    for slug, _l, heading, _c, sim in rows[: args.k]:
-        print(f"  {slug} §{heading}  ({sim:.2f})", file=sys.stderr)
-
-    answer = ollama_chat(args.question, context)
-    print("\n" + answer)
+    print("\n" + result["answer"])
     print("\n--- retrieved sections ---")
-    for slug, _l, heading, _c, sim in rows:
-        print(f"  {slug} §{heading}")
+    for slug, heading, _sim in result["retrieved"]:
+        print(f"  {slug} \u00a7{heading}")
 
 
 if __name__ == "__main__":
