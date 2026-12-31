@@ -122,7 +122,9 @@ Corpus root resolution (first match wins): `--local-root` flag →
 Single folders can be overridden with `CORPUS_PENDING_DIR`,
 `CORPUS_COMPLETED_DIR`, `CORPUS_FAILED_DIR`, `CORPUS_KNOWLEDGE_DIR`.
 In Docker, the host folder is bind-mounted via `CORPUS_HOST_DIR` in
-`avatar-ui/.env` (Windows Docker Desktop: `CORPUS_HOST_DIR=D:/CORPUS`),
+`avatar-ui/.env` (Windows Docker Desktop: `CORPUS_HOST_DIR=D:/CORPUS` from
+PowerShell, `/mnt/d/CORPUS` from a WSL2 terminal — the daemon rejects
+`D:/...` when compose runs in WSL),
 e.g. `docker compose run --rm mcp python ingestion/ingest.py --dry-run`
 from `avatar-ui/`.
 

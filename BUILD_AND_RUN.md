@@ -66,7 +66,7 @@ cp avatar-ui/.env.example avatar-ui/.env   # then edit
 | `EDNA_MCP_TOKEN` | MCP server | unset = open | **set this** if 8766 is reachable beyond localhost: `openssl rand -hex 32` |
 | `EDNA_MCP_PORT` | compose | `8766` | host port publishing the MCP endpoint |
 | `AVATAR_UI_PORT` | compose | `8090` | host port for the UI |
-| `CORPUS_HOST_DIR` | compose (ingestion) | `./corpus` | host corpus root bind-mounted at `/corpus`; Windows: `D:/CORPUS` |
+| `CORPUS_HOST_DIR` | compose (ingestion) | `./corpus` | host corpus root bind-mounted at `/corpus`; Windows: `D:/CORPUS` (PowerShell) or `/mnt/d/CORPUS` (WSL2) |
 | `CORPUS_LOCAL_ROOT` / `CORPUS_PENDING_DIR` etc. | ingestion (native) | auto-detect (`/corpus`, `/mnt/d/CORPUS`, `D:\CORPUS`) | per-folder overrides exist for all four folders |
 | `GOOGLE_APPLICATION_CREDENTIALS` | ingestion (legacy `--source drive` only) | — | Drive mode only; local folders are the default |
 | `EDNA_RAG_K` | MCP `ask_edna` | `6` | chunks retrieved per question |
@@ -78,7 +78,7 @@ Native-only (not in `.env.example`): brain bind `EDNA_AVATAR_HOST` /
 
 Ingestion folders (default): the pipeline watches `PENDING FILES FOR CORPUS`
 under the corpus root — `D:\CORPUS` on the operator's Windows host (set
-`CORPUS_HOST_DIR=D:/CORPUS` in `avatar-ui/.env`; mounted at `/corpus`),
+`CORPUS_HOST_DIR=D:/CORPUS` in PowerShell or `/mnt/d/CORPUS` in a WSL2 terminal, set in `avatar-ui/.env`; mounted at `/corpus`),
 `/mnt/d/CORPUS` for native WSL runs, `/corpus` in Docker. Completed files
 move to `COMPLETED FILES FOR CORPUS`, failures to `FAILED FILES FOR CORPUS`
 (+ `<name>.error.log`); `Garment Knowledge Corpus` is the manual/reference

@@ -52,7 +52,7 @@ services:
       - hf-cache:/root/.cache/huggingface
       # Local corpus folders for ingestion (PENDING/COMPLETED/FAILED FILES
       # FOR CORPUS + Garment Knowledge Corpus); set CORPUS_HOST_DIR in .env,
-      # e.g. D:/CORPUS on Windows (Docker Desktop) — see ingestion/README.md.
+      # Windows Docker Desktop: D:/CORPUS from PowerShell, /mnt/d/CORPUS from WSL2 — see ingestion/README.md.
       - ${CORPUS_HOST_DIR:-./corpus}:/corpus
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8766), 2).close()"]

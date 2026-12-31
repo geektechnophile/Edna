@@ -86,7 +86,7 @@ fi
 
 if ! grep -qE '^CORPUS_HOST_DIR=.+' .env; then
   echo "NOTE: CORPUS_HOST_DIR is not set in avatar-ui/.env — ingestion will use ./corpus (avatar-ui/corpus)." >&2
-  echo "For the Windows corpus folder add: CORPUS_HOST_DIR=D:/CORPUS   (see BUILD_AND_RUN.md)" >&2
+  echo "For the Windows corpus folder add (WSL2 terminal): CORPUS_HOST_DIR=/mnt/d/CORPUS   (see BUILD_AND_RUN.md)" >&2
 fi
 
 # --- build + start ----------------------------------------------------------
