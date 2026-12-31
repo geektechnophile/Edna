@@ -32,6 +32,29 @@ services:
       timeout: 5s
       retries: 6
 
+  mcp:
+    # Edna MCP server (mcp_server/edna_mcp_server.py): exposes ask/search/
+    # image-analysis/ingestion as MCP tools for other agents. Same image
+    # as `server` (shared brain deps), different command. Set
+    # EDNA_MCP_TOKEN in .env to require bearer auth on the HTTP endpoint.
+    build:
+      context: ..
+      dockerfile: avatar-ui/server/Dockerfile
+    command: ["python", "mcp_server/edna_mcp_server.py", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8766"]
+    env_file:
+      - .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${EDNA_MCP_PORT:-8766}:8766"
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8766), 2).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
   ui:
     build:
       context: .

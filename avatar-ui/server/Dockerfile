@@ -19,15 +19,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr \
 ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 COPY avatar-ui/server/requirements.txt ./req-server.txt
 COPY rag/requirements.txt ./req-rag.txt
+COPY mcp_server/requirements.txt ./req-mcp.txt
+COPY ingestion/requirements.txt ./req-ingestion.txt
 RUN pip install --index-url ${PYTORCH_INDEX_URL} torch \
- && pip install -r req-server.txt -r req-rag.txt
+ && pip install -r req-server.txt -r req-rag.txt -r req-mcp.txt -r req-ingestion.txt
 
 COPY rag/ ./rag/
 COPY avatar-ui/server/ ./avatar-ui/server/
-# Image-upload analysis reuses the ingestion visual layer (OCR + CLIP):
-COPY ingestion/visuals.py ingestion/geometry.py ingestion/geometry_dxf.py ./ingestion/
+COPY mcp_server/ ./mcp_server/
+# Full ingestion package (avatar image analysis uses visuals.py; the MCP
+# server's ingest tool runs ingestion/ingest.py as a subprocess):
+COPY ingestion/ ./ingestion/
 
-EXPOSE 8765
+EXPOSE 8765 8766
 HEALTHCHECK --interval=10s --timeout=5s --retries=6 \
     CMD python -c "import socket; socket.create_connection(('127.0.0.1', 8765), 2).close()"
 

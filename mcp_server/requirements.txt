@@ -1,0 +1,8 @@
+# Edna MCP server (mcp_server/edna_mcp_server.py)
+# The MCP SDK (FastMCP + streamable-HTTP transport). Brain deps come from
+# rag/requirements.txt + ingestion/requirements.txt (already installed by
+# the shared server Dockerfile); starlette/uvicorn are pinned explicitly
+# because the token-auth path imports them directly.
+mcp>=1.2.0,<2.0
+uvicorn>=0.30
+starlette>=0.37
