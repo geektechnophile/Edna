@@ -76,9 +76,13 @@ Stdio (Edna code on the same machine; the client spawns the server):
 
 - **TypeScript:** `@modelcontextprotocol/sdk` — `StreamableHTTPClientTransport`
   with a `headers` option for the bearer token.
-- **LangChain:** `langchain-mcp-adapters` `MultiServerMCPClient` with
-  `{"transport": "streamable_http", "url": …, "headers": {...}}` → tools drop
-  straight into a LangGraph agent.
+- **LangChain/LangGraph:** `langchain-mcp-adapters` `MultiServerMCPClient`
+  with `{"transport": "streamable_http", "url": …, "headers": {...},
+  "timeout": …}` → Edna's tools become standard LangChain tools for any
+  chat model/agent. **Verified runnable example:
+  [`examples/langchain_agent.py`](examples/langchain_agent.py)**
+  (`pip install langchain-mcp-adapters langgraph langchain-ollama`;
+  direct-call demo without an LLM, `--agent` for the full loop).
 - **Raw JSON-RPC (any language):** POST to `/mcp` with headers
   `Content-Type: application/json`, `Accept: application/json, text/event-stream`
   (plus `Authorization`): `initialize` → remember the `Mcp-Session-Id`
