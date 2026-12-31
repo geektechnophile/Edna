@@ -71,8 +71,9 @@ async def demo_direct_calls() -> None:
         {"query": "seam allowance for denim jeans", "top_k": 3}))
     print("\nsearch_corpus:")
     for row in data["results"]:
+        preview = " ".join(row["content"].split())[:120]
         print(f'  [{row["similarity"]:.2f}] {row["slug"]} §{row["heading"]}: '
-              f'{row["content"][:120]}…')
+              f'{preview}…')
 
     data = _as_json(await by_name["ask_edna"].ainvoke(
         {"question": "Which GSM should I use for a hoodie, and what does it cost?"}))

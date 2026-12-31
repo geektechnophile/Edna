@@ -66,8 +66,9 @@ async def main() -> None:
             found = parse(await session.call_tool(
                 "search_corpus", {"query": "seam allowance for denim jeans", "top_k": 3}))
             for row in found["results"]:
+                preview = " ".join(row["content"].split())[:120]
                 print(f'  [{row["similarity"]:.2f}] {row["slug"]} §{row["heading"]}: '
-                      f'{row["content"][:120]}…')
+                      f'{preview}…')
 
             print("\n== ask_edna (full cited answer) ==")
             ans = parse(await session.call_tool(

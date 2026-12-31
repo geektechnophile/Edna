@@ -18,6 +18,6 @@ avatar-ui/tests
 .cache
 *.blend
 **/*.blend
-*.sqlite3
+**/*.sqlite3
 .env
 avatar-ui/.env
